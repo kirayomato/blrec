@@ -234,10 +234,10 @@ export class TaskItemComponent implements OnChanges, OnDestroy {
       nzContent:
         '会断开当前连接并从直播点重新拉流，当前文件会立即结束，落后于直播的部分将被丢弃。',
       nzOnOk: () =>
-        new Promise((resolve, reject) => {
+        new Promise<void>((resolve, reject) => {
           this.taskManager
             .restartRecorder(this.roomId)
-            .subscribe(resolve, reject);
+            .subscribe(() => resolve(), reject);
         }),
     });
   }
@@ -256,8 +256,10 @@ export class TaskItemComponent implements OnChanges, OnDestroy {
         nzTitle: '确定要切割文件？',
         nzContent: '当前视频文件会立即结束，并从此刻起录制到新文件。',
         nzOnOk: () =>
-          new Promise((resolve, reject) => {
-            this.taskManager.cutStream(this.roomId).subscribe(resolve, reject);
+          new Promise<void>((resolve, reject) => {
+            this.taskManager
+              .cutStream(this.roomId)
+              .subscribe(() => resolve(), reject);
           }),
       });
     });
