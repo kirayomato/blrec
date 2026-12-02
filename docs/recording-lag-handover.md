@@ -160,15 +160,15 @@ _do_restart():  async with _stopped_lock:
 
 ```
 FLVStreamRecorderImpl.rec_lag  ─┐
-HLSStreamRecorderImpl.rec_lag  ─┼─▶ StreamRecorder.rec_lag ─▶ RecordTask.make_status()
-StreamRecorderImpl.rec_lag=0.0 ─┘        （包装层代理）        ─▶ TaskStatus.rec_lag
-                                                                      │
-                                                          GET /api/v1/tasks/data
-                                                                      ▼
-                                                        前端 1 秒轮询，状态栏/详情渲染
+HLSStreamRecorderImpl.rec_lag  ─┼─▶ StreamRecorder.rec_lag ─▶ Recorder.rec_lag ─▶ RecordTask.status
+StreamRecorderImpl.rec_lag=0.0 ─┘        （包装层代理）        （门面转发）      ─▶ TaskStatus.rec_lag
+                                                                                          │
+                                                                              GET /api/v1/tasks/data
+                                                                                          ▼
+                                                                            前端 1 秒轮询，状态栏/详情渲染
 ```
 
-`StreamRecorderImpl.rec_lag` 返回 `0.0` 只是无实现时的兜底，两个子类都已覆写。
+`StreamRecorderImpl.rec_lag` 返回 `0.0` 只是无实现时的兜底，两个子类都已覆写。注意链路有**两层包装**：`StreamRecorder` 和 `Recorder` 都要各自转发 `rec_lag`，漏掉任意一层都会让 `task.status` 抛 `AttributeError`（曾漏过 `Recorder` 一层）。
 
 ---
 
@@ -184,6 +184,7 @@ StreamRecorderImpl.rec_lag=0.0 ─┘        （包装层代理）        ─▶
 | `core/hls_stream_recorder_impl.py` | 构造 + `attach` + 订阅 `lagging`、覆写 `rec_lag`、启停时 `start/stop/reset` |
 | `core/stream_recorder_impl.py` | `restart()` / `_do_restart()` / `_on_lagging()` / `_on_restart_finished()`、`_restarting` 抑制 `_on_completed`、`rec_lag` 基类兜底 |
 | `core/stream_recorder.py` | `rec_lag` 属性代理 |
+| `core/recorder.py` | `rec_lag` 门面转发（`Recorder` → `StreamRecorder`） |
 | `task/models.py` | `TaskStatus.rec_lag: float = 0.0` |
 | `task/task.py` | 填充 `rec_lag=self._recorder.rec_lag` |
 

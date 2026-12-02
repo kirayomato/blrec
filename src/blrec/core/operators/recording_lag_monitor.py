@@ -179,11 +179,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     def _notify(self, lag: float, media: float, elapsed: float) -> None:
         exc = RecordingLaggingError(self._room_id, lag, media, elapsed)
         logger.warning(f'{exc}')
-        try:
-            self._submit_exception(exc)
-        except Exception as e:
-            # 通知失败不能中断录制
-            logger.warning(f'Failed to submit exception: {repr(e)}')
+        # 非阻塞提交；失败由 AsyncCooperationMixin 的 done callback 记日志
+        self._submit_exception(exc)
 
     def _log_progress(self, lag: float, media: float, elapsed: float) -> None:
         rate = self._rate_provider() if self._rate_provider is not None else None
