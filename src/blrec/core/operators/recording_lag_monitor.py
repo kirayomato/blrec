@@ -185,12 +185,12 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         )
         loglevel = logger.debug
         if abs(lag) > 5:
-            loglevel=logger.info
+            loglevel = logger.info
         if abs(lag) > 10:
-            loglevel=logger.warning
+            loglevel = logger.warning
         if abs(lag) > 30:
-            loglevel=logger.error
-    
+            loglevel = logger.error
+
         loglevel(
             f'Recording progress: {rate_string}, '
             f'recorded {_format_duration(media)}, '
