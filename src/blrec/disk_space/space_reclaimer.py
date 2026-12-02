@@ -74,7 +74,7 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
     _VIDEO_SUFFIX_SET = frozenset(('.flv', '.mp4', '.ts', '.m4s'))
 
     # 竖屏且码率低于该值的录像体积不大，删掉腾不出多少空间，跳过不删
-    _VIDEO_BITRATE_THRESHOLD = 3000  # kbps
+    _VIDEO_BITRATE_THRESHOLD = 1500  # kbps
 
     def __init__(
         self,
@@ -277,7 +277,7 @@ class SpaceReclaimer(SpaceEventListener, SwitchableMixin):
             logger.warning(f'Failed to get size of {path!r}: {repr(e)}')
             return 'probe_failed'
 
-        if height > width:
+        if height > width and bitrate < self._VIDEO_BITRATE_THRESHOLD:
             logger.info(f'Keep {path!r}, portrait {width}x{height}, {bitrate:.0f}kbps')
             return 'portrait'
 
