@@ -109,7 +109,9 @@ class StreamRecorderImpl(
             self._stream_url_resolver
         )
         self._connection_error_handler = core_ops.ConnectionErrorHandler(
-            live, disconnection_timeout=disconnection_timeout
+            live,
+            disconnection_timeout=disconnection_timeout,
+            stream_url_resolver=self._stream_url_resolver,
         )
         self._exception_handler = core_ops.ExceptionHandler()
 

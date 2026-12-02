@@ -58,7 +58,10 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
         )
         self._lag_monitor.lagging.subscribe(self._on_lagging)
 
-        self._stream_parser = core_ops.StreamParser(self._stream_param_holder)
+        self._stream_parser = core_ops.StreamParser(
+            self._stream_param_holder,
+            stream_url_resolver=self._stream_url_resolver,
+        )
         self._analyser = flv_ops.Analyser()
         self._injector = flv_ops.Injector(self._metadata_provider)
         self._join_point_extractor = flv_ops.JoinPointExtractor()

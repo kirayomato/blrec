@@ -1,7 +1,7 @@
 # 录制落后直播监控 — 交接说明
 
-> 状态：代码已完成，**未在实际环境中跑过**（本地无 venv 与运行依赖，仅做 `py_compile` 与局部导入检查）。
-> 涉及分支改动 13 个文件 + 1 个新增文件，尚未提交。
+> 状态：落后监控部分已提交（`380987c`）；直播流选路策略（第 12 节）为后续追加，**尚未提交**。
+> 两者都**未在实际环境中跑过**（本地无 venv 与运行依赖，仅做 `py_compile` 与纯逻辑模拟）。
 
 ---
 
@@ -54,6 +54,7 @@
 | 进度日志 | 每 60s（FLV 每个 tag 都算，日志按 60s 节流） | 日志文件，`DEBUG` 级 |
 | 落后通知 | 落后 ≥ 60s，同一轮最多每 10 分钟一次 | `ExceptionCenter` → 邮件 / Telegram / Bark 等已启用 notifier |
 | 自动重启 | 落后 ≥ 60s，两次重启间隔 ≥ 10 分钟 | `StreamRecorderImpl.restart()` 断流重拉 |
+| 线路轮换 | 每次重启 / 每次连接错误 | `StreamURLResolver.rotate_routes()` 切下一条 URL，见第 12 节 |
 | 网页可视化 | 实时 | 列表状态栏 + 详情面板，10s 黄 / 30s 红 |
 
 日志形态：
@@ -196,9 +197,22 @@ StreamRecorderImpl.rec_lag=0.0 ─┘        （包装层代理）        （门
 | `.../status-display/*.{html,scss}` | 列表状态栏：`rec_lag >= 10` 显示「落后 h:mm:ss」，`>= 30` 转红 |
 | `.../task-recording-detail/*.{html,scss}` | 详情面板新增「落后直播」统计项，同样 10 黄 / 30 红 |
 
+### 第 12 节追加（选路策略，未提交）
+
+| 文件 | 改动 |
+|---|---|
+| `core/operators/stream_url_resolver.py` | `rotate_routes()` 落地为环形轮换；`_pick_index` / `_next_index`；`reset()` 保留 `_last_host` |
+| `core/operators/connection_error_handler.py` | 新增可选 `stream_url_resolver`，ConnectionError 时先 `rotate_routes()` 再等待重连 |
+| `core/operators/request_exception_handler.py` | 403/404 改为先 rotate 再 reset；其余可重试异常也 rotate |
+| `hls/operators/segment_fetcher.py` | `_before_retry` 顺序改为先 rotate 再 reset |
+| `hls/operators/playlist_resolver.py` | `_before_retry` 补 `rotate_routes()` |
+| `core/operators/stream_parser.py` | 注入 resolver，`EOFError` / `FlvDataError` 时 `rotate_routes()`（`codec 12` 除外） |
+| `core/flv_stream_recorder_impl.py` | 构造 `StreamParser` 时注入 resolver |
+| `core/stream_recorder_impl.py` | 构造 `ConnectionErrorHandler` 时注入 resolver |
+
 ### 文档
 
-`AGENTS.md`：`core/` 段落补了 `RecordingLagMonitor` 职责；Gotchas 增加「录制重启必须非阻塞地切回事件循环」一条。
+`AGENTS.md`：`core/` 段落补了 `RecordingLagMonitor` 与 `StreamURLResolver` 职责；Gotchas 增加「录制重启必须非阻塞地切回事件循环」「换线路必须先 rotate 再 reset」两条。
 
 ---
 
@@ -303,6 +317,80 @@ grep "Total duration lost" "$L"                                         # 仅 HL
 
 ## 11. 回滚
 
-改动全部集中在拉流层与状态字段，回滚只需还原这 14 个文件（`git checkout -- <files>` 并删除新增文件），无数据迁移、无配置兼容问题。前端需重新 `npm run build`。
+两批改动相互独立，可分别回滚：
+
+- **落后监控**（已提交于 `380987c`）：还原 14 个文件，无数据迁移、无配置兼容问题；前端需重新 `npm run build`。
+- **选路策略**（第 12 节，未提交）：还原上表中 8 个文件即可，`git checkout -- src/blrec/core/operators/stream_url_resolver.py src/blrec/core/operators/stream_parser.py src/blrec/core/operators/connection_error_handler.py src/blrec/core/operators/request_exception_handler.py src/blrec/core/flv_stream_recorder_impl.py src/blrec/hls/operators/segment_fetcher.py src/blrec/hls/operators/playlist_resolver.py src/blrec/core/stream_recorder_impl.py`。回滚后 `rotate_routes()` 回到空实现，行为与原来一致（即不轮换），不影响录制。
 
 若只想关掉自动重启而保留日志与可视化，最小改法是把 `restart_threshold` 调到一个不可能达到的值（如 `1e9`），无需动代码结构。
+
+若只想关掉轮换，把各调用点的 `rotate_routes()` 去掉即可（`ConnectionErrorHandler.on_error`、两处 `_before_retry`、`StreamParser._before_retry`），resolver 会退回「每次重拉地址、按 `_pick_index()` 选第一条」的原始行为。
+
+---
+
+## 12. 附：直播流选路策略
+
+### 12.1 为什么需要
+
+原代码里 `StreamURLResolver` 已经有一套轮换的骨架（`_stream_urls` / `_url_index` / `rotate_routes()`），但 `rotate_routes()` 是 `pass`，而它被三处调用。等于所有「换线路」的意图都落在了空处。
+
+三个具体后果：
+
+1. `__call__` 开头 `self.reset()` 把 `_url_index` 归零，**每次重启都回到第一个 URL**。
+2. 读超时的重试由 `ConnectionErrorHandler` 负责，它不认识 resolver，**重试全程复用同一条线路**。
+3. `sort_by_host()` 固定把 `gotcha04` 排最前，于是每次重启都优先落回同一个节点。
+
+这也是 12-01 那份日志里 `gotcha07` 连续被用了十几个小时的原因之一。
+
+### 12.2 策略
+
+**纯环形轮换**：不记失败、不拉黑，不增加重启耗时。
+
+选择算法：
+
+- **首次 / 换了节点**：`_last_host` 为空，或它不在新列表里，选第一条。
+- **之后**：从 `_last_host` 在列表中的位置**再往后一条**开始，末条环绕回第一条。
+- **轮换**：`rotate_routes()` 直接切 `(current + 1) % len(_stream_urls)`；候选只有一条时清空 `_stream_params`，让下次重拉 API。
+
+`reset()` 清空当前线路（URL / params / 候选列表 / 下标），但**保留** `_last_host`，否则每次重启都会失忆、退回第一个节点。
+
+不做失败记忆的原因：B 站每次返回的通常只是同一节点的 A/B 两台，拉黑其中一台等于强制另一台，收益有限；而主播下播同样表现为断流，容易误伤。轮换本身已经保证「不会反复撞同一台」。
+
+### 12.3 触发点
+
+| 场景 | 触发位置 | 行为 |
+|---|---|---|
+| 重启拉流（落后 / 手动） | `__call__` → `reset()` | 保留 `_last_host`，重拉 API 后从下一个开始 |
+| 读超时、连接中断 | `ConnectionErrorHandler.on_error` | `rotate_routes()` 换线路，等待连通后重试新线路 |
+| HTTP 403/404（签名失效） | `RequestExceptionHandler._before_retry` | 先 `rotate_routes()` 再 `reset()`，强制重取地址 |
+| HLS 分片连续失败 | `SegmentFetcher._before_retry` | 同上 |
+| HLS 长时间无新分片 | `PlaylistResolver._before_retry` | 同上 |
+| FLV 解析阶段 EOF / 数据损坏 | `StreamParser._before_retry` | `rotate_routes()` 换线路；`codec 12` 例外，走降码率不轮换 |
+
+`StreamParser` 这一处是后补的：FLV 的 EOF 与 `FlvDataError` 由解析器自己的 `retry` 吞掉，既不经过 `ConnectionErrorHandler` 也不经过 `RequestExceptionHandler`，所以此前即使想换线路，也没有人调 `rotate_routes()`。补上之后，FLV 的四条错误路径（连接中断、403/404、读超时、解析中断）都会换线路。
+
+`_before_retry` 里仍是「先 rotate 再 reset」：反过来 `_stream_urls` 已被清空，`rotate_routes()` 只剩「清空 `_stream_params`、下次重拉 API」这一条路，多一次 API 调用，而新列表若仍只有一条就回到了原点。
+
+为什么 `ConnectionErrorHandler` 也要改：读超时（`urllib3.ReadTimeoutError`）不是 `requests.exceptions.ConnectionError`，它会被 `RequestExceptionHandler` 接住；但真正的 `ConnectionError` 会在 `ConnectionErrorHandler` 内部被无限重试吞掉，永远到不了下游。两侧各管一类异常，不会重复轮换。
+
+### 12.4 日志
+
+```
+INFO  Rotating stream url to 2/2: https://d1--ov-gotcha07b.bilivideo.com/...
+INFO  No alternative stream url, will request a new one on the next attempt
+```
+
+排查时搜 `Rotating stream url` 即可还原整个切换过程；没有这一行而直接出现 `Got live stream url`，说明是走 `_pick_index()` 换的线。
+
+### 12.5 已知限制
+
+1. **只能换到 API 给出的候选**。实测每次只返回同一节点的 A/B 两台（`gotcha07` / `gotcha07b`），所以「轮换」多数时候是同机房两台机器之间切换。要换到别的 CDN 节点，仍取决于 B 站重新分配 —— 本策略只能保证「不会每次都固执地选同一个」，无法强制指定节点。
+2. **不做失败记忆**：坏节点不会被跳过，只是在候选之间轮流。若 A/B 两台同时劣化（12-01 那份日志里的跨境限速就是这样），轮换不解决问题，得靠降码率 / 改 HLS / 换节点。
+3. `_can_resue_url()` 探测新线路时是一次 3 秒超时的 GET，轮换后重试可能多这点开销。
+4. 仅改拉流选路，不改变 API 平台（`rotate_api_platform()` 仍未被调用）。
+
+### 12.6 验证
+
+- `py_compile` 通过。
+- `tmp/check_url_rotation.py` 用假数据复刻 `_pick_index` / `_next_index` 两个方法，覆盖首次选择、A/B 交替、三条依次环绕、节点不在列表、单条无可轮换、连续 rotate 序列，11 项断言全过。
+- **未在真实拉流中验证**。上线后建议观察：多次重启时日志里 `Got live stream url` 的 host 是否在 A/B 之间交替；限速场景下是否出现 `Rotating stream url`。若想验证「换节点」，可对比重启前后的 `Got N available stream urls` 列表。

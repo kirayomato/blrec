@@ -81,5 +81,11 @@ class RequestExceptionHandler:
         if isinstance(
             exc, requests.exceptions.HTTPError
         ) and exc.response.status_code in (403, 404):
+            # 签名失效，必须重新取地址；先记下失败再清空，下次从别的线路开始
+            self._stream_url_resolver.rotate_routes()
             self._stream_url_resolver.reset()
+            return
+
+        if self._should_retry(exc):
+            # 超时或连接中断：换一条线路再试，避免在同一条坏线路上反复重连
             self._stream_url_resolver.rotate_routes()
