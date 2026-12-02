@@ -278,6 +278,13 @@ class RecordTaskManager:
         task = self._get_task(room_id, check_ready=True)
         return task.cut_stream()
 
+    async def restart_task_recorder(self, room_id: int) -> bool:
+        logger.debug(f'Restarting recorder for task {room_id}...')
+        task = self._get_task(room_id, check_ready=True)
+        result = await task.restart_recorder()
+        logger.debug(f'Restarted recorder for task {room_id}')
+        return result
+
     async def update_task_info(self, room_id: int) -> None:
         logger.debug(f'Updating info for task {room_id}...')
         task = self._get_task(room_id, check_ready=True)

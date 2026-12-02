@@ -120,6 +120,25 @@ async def cut_stream(room_id: int) -> ResponseMessage:
 
 
 @router.post(
+    '/{room_id}/recorder/restart',
+    response_model=ResponseMessage,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={**not_found_responses, **forbidden_responses},
+)
+async def restart_task_recorder(
+    background_tasks: BackgroundTasks, room_id: int
+) -> ResponseMessage:
+    if not app.has_task(room_id):
+        raise NotFoundError(f'No task for the room {room_id}')
+
+    if not app.get_task_data(room_id).task_status.recorder_enabled:
+        raise ForbiddenError('The recorder is not enabled')
+
+    background_tasks.add_task(app.restart_task_recorder, room_id)
+    return ResponseMessage(message='Restarting the task recorder on the background')
+
+
+@router.post(
     '/start', response_model=ResponseMessage, responses={**not_found_responses}
 )
 async def start_all_tasks() -> ResponseMessage:

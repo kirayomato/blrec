@@ -1,7 +1,7 @@
 <nz-card
   [nzCover]="coverTemplate"
   [nzHoverable]="true"
-  [nzActions]="[actionDelete, actionSetting, actionSwitch, actionMore]"
+  [nzActions]="[actionDelete, actionRestart, actionSetting, actionSwitch, actionMore]"
   [nzBodyStyle]="{ padding: '0.5rem' }"
 >
   <nz-skeleton
@@ -162,6 +162,19 @@
     (click)="cutStream()"
   >
     <i nz-icon nzType="scissor" class="action-icon"></i>
+  </div>
+</ng-template>
+
+<ng-template #actionRestart>
+  <div
+    nz-tooltip
+    nzTooltipTitle="重启录制"
+    [class.not-allowed]="
+      data.task_status.running_status !== RunningStatus.RECORDING
+    "
+    (click)="restartRecorder()"
+  >
+    <i nz-icon nzType="reload" class="action-icon"></i>
   </div>
 </ng-template>
 

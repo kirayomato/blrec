@@ -521,6 +521,12 @@ class RecordTask(LiveEventListener):
     def cut_stream(self) -> bool:
         return self._recorder.cut_stream()
 
+    async def restart_recorder(self) -> bool:
+        if not self._recorder_enabled:
+            return False
+        await self._recorder.restart()
+        return True
+
     async def setup(self) -> None:
         await self._live.init()
         await self._setup()

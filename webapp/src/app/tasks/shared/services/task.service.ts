@@ -168,6 +168,13 @@ export class TaskService {
     return this.http.post<ResponseMessage>(url, { force, background });
   }
 
+  restartTaskRecorder(roomId: number): Observable<ResponseMessage> {
+    const url = this.url.makeApiUrl(
+      `/api/v1/tasks/${roomId}/recorder/restart`
+    );
+    return this.http.post<ResponseMessage>(url, null);
+  }
+
   canCutStream(roomId: number) {
     const url = this.url.makeApiUrl(`/api/v1/tasks/${roomId}/cut`);
     return this.http

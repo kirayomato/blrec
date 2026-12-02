@@ -280,6 +280,15 @@ class Application:
     def cut_stream(self, room_id: int) -> bool:
         return self._task_manager.cut_stream(room_id)
 
+    async def restart_task_recorder(self, room_id: int) -> bool:
+        logger.info(f'Restarting stream recorder for task {room_id}...')
+        result = await self._task_manager.restart_task_recorder(room_id)
+        if result:
+            logger.info(f'Successfully restarted stream recorder for task {room_id}')
+        else:
+            logger.warning(f'The recorder for task {room_id} is not enabled')
+        return result
+
     async def update_task_info(self, room_id: int) -> None:
         logger.info(f'Updating info for task {room_id}...')
         await self._task_manager.update_task_info(room_id)
