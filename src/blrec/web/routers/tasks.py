@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Dict, List
 
 import attr
@@ -73,12 +74,19 @@ async def get_task_stream_profile(room_id: int) -> StreamProfile:
 
 @router.get('/{room_id}/videos', responses={**not_found_responses})
 async def get_task_video_file_details(room_id: int) -> List[Dict[str, Any]]:
-    return [attr.asdict(d) for d in app.get_task_video_file_details(room_id)]
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        None, lambda: [attr.asdict(d) for d in app.get_task_video_file_details(room_id)]
+    )
 
 
 @router.get('/{room_id}/danmakus', responses={**not_found_responses})
 async def get_task_danmaku_file_details(room_id: int) -> List[Dict[str, Any]]:
-    return [attr.asdict(d) for d in app.get_task_danmaku_file_details(room_id)]
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        None,
+        lambda: [attr.asdict(d) for d in app.get_task_danmaku_file_details(room_id)],
+    )
 
 
 @router.post('/info', response_model=ResponseMessage, responses={**not_found_responses})
