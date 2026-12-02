@@ -25,11 +25,7 @@ class RecordingLaggingError(Exception):
     """Recording falls behind the live stream while the connection stays alive."""
 
     def __init__(
-        self,
-        room_id: int,
-        lag: float,
-        media_duration: float,
-        elapsed: float,
+        self, room_id: int, lag: float, media_duration: float, elapsed: float
     ) -> None:
         super().__init__(
             f'Recording lagged behind the live stream by '
@@ -144,9 +140,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._on_duration_updated
         )
         if file_closed is not None:
-            self._file_closed_subscription = file_closed.subscribe(
-                self._on_file_closed
-            )
+            self._file_closed_subscription = file_closed.subscribe(self._on_file_closed)
 
     def __call__(self, source: FLVStream) -> FLVStream:
         return self._monitor(source)
@@ -183,11 +177,21 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._submit_exception(exc)
 
     def _log_progress(self, lag: float, media: float, elapsed: float) -> None:
+        if abs(lag) < 1:
+            return
         rate = self._rate_provider() if self._rate_provider is not None else None
         rate_string = (
             f'{rate * 8 / 1000 / 1000:.2f} Mbps' if rate is not None else 'N/A'
         )
-        logger.debug(
+        loglevel = logger.debug
+        if abs(lag) > 5:
+            loglevel=logger.info
+        if abs(lag) > 10:
+            loglevel=logger.warning
+        if abs(lag) > 30:
+            loglevel=logger.error
+    
+        loglevel(
             f'Recording progress: {rate_string}, '
             f'recorded {_format_duration(media)}, '
             f'elapsed {_format_duration(elapsed)}, '
