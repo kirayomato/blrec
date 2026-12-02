@@ -32,3 +32,11 @@ $grid-width: 200px;
   margin: 0;
   // margin-top: 2em;
 }
+
+.lagging {
+  color: #faad14;
+
+  &.severe {
+    color: #ff4d4f;
+  }
+}

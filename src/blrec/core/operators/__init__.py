@@ -1,6 +1,7 @@
 from .connection_error_handler import ConnectionErrorHandler
 from .exception_handler import ExceptionHandler
 from .progress_bar import ProgressBar
+from .recording_lag_monitor import RecordingLagMonitor
 from .recording_monitor import RecordingMonitor
 from .request_exception_handler import RequestExceptionHandler
 from .sized_statistics import SizedStatistics
@@ -13,6 +14,7 @@ __all__ = (
     'ConnectionErrorHandler',
     'ExceptionHandler',
     'ProgressBar',
+    'RecordingLagMonitor',
     'RecordingMonitor',
     'RequestExceptionHandler',
     'SizedStatistics',

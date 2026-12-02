@@ -53,6 +53,10 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
 
         self._prober = flv_ops.Prober()
         self._dl_statistics = core_ops.StreamStatistics()
+        self._lag_monitor = core_ops.RecordingLagMonitor(
+            live.room_id, lambda: self._dl_statistics.rate
+        )
+        self._lag_monitor.lagging.subscribe(self._on_lagging)
 
         self._stream_parser = core_ops.StreamParser(self._stream_param_holder)
         self._analyser = flv_ops.Analyser()
@@ -112,6 +116,10 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
         self._limiter.duration_limit = value
 
     @property
+    def rec_lag(self) -> float:
+        return self._lag_monitor.lag
+
+    @property
     def metadata(self) -> Optional[flv_ops.MetaData]:
         try:
             return self._analyser.make_metadata()
@@ -126,9 +134,11 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
 
     def _on_start(self) -> None:
         self._metadata_dumper.enable()
+        self._lag_monitor.reset()
 
     def _on_stop(self) -> None:
         self._metadata_dumper.disable()
+        self._lag_monitor.reset()
 
     def _run(self) -> None:
         with logger.contextualize(room_id=self._live.room_id):
@@ -149,6 +159,7 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
                     self._prober,
                     self._injector,
                     self._analyser,
+                    self._lag_monitor,
                     self._dumper,
                     self._rec_statistics,
                     self._progress_bar,

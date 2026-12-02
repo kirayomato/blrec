@@ -129,6 +129,10 @@ class StreamRecorder(
         return self._impl.rec_rate
 
     @property
+    def rec_lag(self) -> float:
+        return self._impl.rec_lag
+
+    @property
     def out_dir(self) -> str:
         return self._impl.out_dir
 

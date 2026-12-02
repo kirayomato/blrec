@@ -1,6 +1,7 @@
 import io
 import logging
 from abc import ABC, abstractmethod
+from concurrent.futures import Future
 from datetime import datetime
 from threading import Thread
 from typing import Any, Iterator, List, Optional, Tuple, Union
@@ -121,6 +122,7 @@ class StreamRecorderImpl(
         self._record_start_time: Optional[int] = None
         self._stream_available_time: Optional[int] = None
         self._hls_stream_available_time: Optional[int] = None
+        self._restarting: bool = False
 
     @property
     def stream_url(self) -> str:
@@ -169,6 +171,10 @@ class StreamRecorderImpl(
     @property
     def rec_rate(self) -> float:
         return self._rec_statistics.rate
+
+    @property
+    def rec_lag(self) -> float:
+        return 0.0
 
     @property
     def out_dir(self) -> str:
@@ -308,6 +314,43 @@ class StreamRecorderImpl(
     def _on_stop(self) -> None:
         pass
 
+    async def restart(self) -> None:
+        """断开当前连接并从直播点重新拉流，用于追上直播进度。"""
+        try:
+            await self._do_restart()
+        except Exception:
+            # 此处锁已释放：上层收到结束事件后会回头调 stop()，它要拿同一把锁
+            await self._emit('stream_recording_completed')
+            raise
+
+    async def _do_restart(self) -> None:
+        async with self._stopped_lock:
+            if self._stopped or self._restarting:
+                return
+            self._restarting = True
+            try:
+                await self._do_stop()
+                await self._do_start()
+            finally:
+                self._restarting = False
+
+    def _on_lagging(self, lag: float) -> None:
+        # 回调来自采集线程或定时线程，必须非阻塞地切回事件循环：
+        # 阻塞等待 _do_stop 的 join 会与当前线程互等。
+        try:
+            future = self._run_coroutine(self.restart())
+        except Exception as e:
+            self._logger.warning(f'Failed to restart stream recorder: {repr(e)}')
+            return
+        future.add_done_callback(self._on_restart_finished)
+
+    def _on_restart_finished(self, future: Future[Any]) -> None:
+        if future.cancelled():
+            return
+        exc = future.exception()
+        if exc is not None:
+            self._logger.warning(f'Failed to restart stream recorder: {repr(exc)}')
+
     @abstractmethod
     def _run(self) -> None:
         raise NotImplementedError()
@@ -339,7 +382,8 @@ class StreamRecorderImpl(
 
         self._dl_statistics.freeze()
         self._rec_statistics.freeze()
-        self._emit_event('stream_recording_completed')
+        if not self._restarting:
+            self._emit_event('stream_recording_completed')
 
     def _on_profile_updated(self, profile: StreamProfile) -> None:
         self._logger.debug(f'Stream profile: {profile}')

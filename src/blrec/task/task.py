@@ -132,6 +132,7 @@ class RecordTask(LiveEventListener):
             danmu_rate=self._recorder.danmu_rate,
             real_stream_format=self._recorder.real_stream_format,
             real_quality_number=self._recorder.real_quality_number,
+            rec_lag=self._recorder.rec_lag,
             recording_path=self.recording_path,
             postprocessor_status=self._postprocessor.status,
             postprocessing_path=self._postprocessor.postprocessing_path,

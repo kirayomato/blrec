@@ -37,6 +37,7 @@ class TaskStatus:
     danmu_rate: float  # Number of Danmu per minutes
     real_stream_format: Optional[StreamFormat]
     real_quality_number: Optional[QualityNumber]
+    rec_lag: float = 0.0  # seconds behind the live stream
     recording_path: Optional[str] = None
     postprocessor_status: PostprocessorStatus = PostprocessorStatus.WAITING
     postprocessing_path: Optional[str] = None

@@ -42,6 +42,16 @@
         {{ status.danmu_total | number: "1.0-0" }}
       </span>
       <span
+        *ngIf="status.rec_lag >= 10"
+        class="rec-lag"
+        [class.danger]="status.rec_lag >= 30"
+        nz-tooltip
+        nzTooltipTitle="录制进度落后直播"
+        nzTooltipPlacement="top"
+      >
+        落后 {{ status.rec_lag | duration }}
+      </span>
+      <span
         class="quality"
         nz-tooltip
         nzTooltipTitle="录制画质"
