@@ -8,13 +8,15 @@ import {
 
 import { EChartsOption } from 'echarts';
 
-import { RunningStatus, TaskStatus } from '../../shared/task.model';
+import { RunningStatus, TaskStatus, TaskStatusHistory } from '../../shared/task.model';
 import { toBitRateString } from '../../../shared/utils';
 
 interface ChartDataItem {
   name: string;
   value: [string, number];
 }
+
+const CHART_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 
 @Component({
   selector: 'app-task-network-detail',
@@ -25,6 +27,7 @@ interface ChartDataItem {
 export class TaskNetworkDetailComponent implements OnChanges {
   @Input() loading: boolean = true;
   @Input() taskStatus!: TaskStatus;
+  @Input() history: TaskStatusHistory[] = [];
 
   initialChartOptions: EChartsOption = {};
   updatedChartOptions: EChartsOption = {};
@@ -36,8 +39,32 @@ export class TaskNetworkDetailComponent implements OnChanges {
   }
 
   ngOnChanges(): void {
+    if (this.history.length > 0) {
+      this.loadHistory(this.history);
+      // history 只消费一次，避免后续轮询重复回放
+      this.history = [];
+    }
     if (this.taskStatus.running_status === RunningStatus.RECORDING) {
       this.updateChartOptions();
+    }
+  }
+
+  private loadHistory(history: TaskStatusHistory[]): void {
+    const now = Date.now();
+    const items = history
+      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
+      .map(
+        (h): ChartDataItem => ({
+          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+            hour12: false,
+          }),
+          value: [new Date(h.timestamp * 1000).toISOString(), h.dl_rate * 8],
+        })
+      );
+    if (items.length > 0) {
+      this.chartData = items;
+      this.updatedChartOptions = { series: [{ data: this.chartData }] };
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -120,7 +147,13 @@ export class TaskNetworkDetailComponent implements OnChanges {
       name: date.toLocaleString('zh-CN', { hour12: false }),
       value: [date.toISOString(), this.taskStatus.dl_rate * 8],
     });
-    this.chartData.shift();
+    const cutoff = Date.now() - CHART_WINDOW_MS;
+    while (
+      this.chartData.length > 0 &&
+      Date.parse(this.chartData[0].value[0]) < cutoff
+    ) {
+      this.chartData.shift();
+    }
 
     this.updatedChartOptions = {
       series: [

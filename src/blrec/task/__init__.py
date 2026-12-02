@@ -2,6 +2,7 @@ from .task_manager import RecordTaskManager
 from .models import (
     TaskData,
     TaskStatus,
+    TaskStatusHistory,
     TaskParam,
     RunningStatus,
     VideoFileDetail,
@@ -14,6 +15,7 @@ __all__ = (
 
     'TaskData',
     'TaskStatus',
+    'TaskStatusHistory',
     'TaskParam',
     'RunningStatus',
     'VideoFileDetail',

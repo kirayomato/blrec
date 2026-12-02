@@ -8,13 +8,15 @@ import {
 
 import { EChartsOption } from 'echarts';
 
-import { RunningStatus, TaskStatus } from '../../shared/task.model';
+import { RunningStatus, TaskStatus, TaskStatusHistory } from '../../shared/task.model';
 import { toByteRateString, formatDuration } from '../../../shared/utils';
 
 interface ChartDataItem {
   name: string;
   value: [string, number];
 }
+
+const CHART_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 
 @Component({
   selector: 'app-task-recording-detail',
@@ -25,6 +27,7 @@ interface ChartDataItem {
 export class TaskRecordingDetailComponent implements OnChanges {
   @Input() loading: boolean = true;
   @Input() taskStatus!: TaskStatus;
+  @Input() history: TaskStatusHistory[] = [];
 
   initialChartOptions: EChartsOption = {};
   updatedChartOptions: EChartsOption = {};
@@ -40,10 +43,50 @@ export class TaskRecordingDetailComponent implements OnChanges {
   }
 
   ngOnChanges(): void {
+    if (this.history.length > 0) {
+      this.loadHistory(this.history);
+      // history 只消费一次，避免后续轮询重复回放
+      this.history = [];
+    }
     if (this.taskStatus.running_status === RunningStatus.RECORDING) {
       this.updateChartOptions();
       this.updateLagChartOptions();
     }
+  }
+
+  private loadHistory(history: TaskStatusHistory[]): void {
+    const now = Date.now();
+    const items = history
+      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
+      .map(
+        (h): ChartDataItem => ({
+          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+            hour12: false,
+          }),
+          value: [new Date(h.timestamp * 1000).toISOString(), h.rec_rate],
+        })
+      );
+    if (items.length > 0) {
+      this.chartData = items;
+      this.updatedChartOptions = { series: [{ data: this.chartData }] };
+    }
+
+    const lagItems = history
+      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
+      .map(
+        (h): ChartDataItem => ({
+          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+            hour12: false,
+          }),
+          value: [new Date(h.timestamp * 1000).toISOString(), h.rec_lag],
+        })
+      );
+    if (lagItems.length > 0) {
+      this.lagChartData = lagItems;
+      this.updatedLagChartOptions = { series: [{ data: this.lagChartData }] };
+    }
+
+    this.changeDetector.markForCheck();
   }
 
   private initChartOptions(): void {
@@ -126,7 +169,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
       name: date.toLocaleString('zh-CN', { hour12: false }),
       value: [date.toISOString(), this.taskStatus.rec_rate],
     });
-    this.chartData.shift();
+    this.trimChartData(this.chartData);
 
     this.updatedChartOptions = {
       series: [
@@ -227,7 +270,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
       name: date.toLocaleString('zh-CN', { hour12: false }),
       value: [date.toISOString(), this.taskStatus.rec_lag],
     });
-    this.lagChartData.shift();
+    this.trimChartData(this.lagChartData);
 
     this.updatedLagChartOptions = {
       series: [
@@ -238,5 +281,12 @@ export class TaskRecordingDetailComponent implements OnChanges {
     };
 
     this.changeDetector.markForCheck();
+  }
+
+  private trimChartData(data: ChartDataItem[]): void {
+    const cutoff = Date.now() - CHART_WINDOW_MS;
+    while (data.length > 0 && Date.parse(data[0].value[0]) < cutoff) {
+      data.shift();
+    }
   }
 }

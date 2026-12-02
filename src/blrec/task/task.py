@@ -1,5 +1,7 @@
 import asyncio
 import os
+import time
+from collections import deque
 from contextlib import suppress
 from pathlib import PurePath
 from typing import Dict, Iterator, List, Optional
@@ -31,6 +33,7 @@ from .models import (
     DanmukuFileStatus,
     RunningStatus,
     TaskStatus,
+    TaskStatusHistory,
     VideoFileDetail,
     VideoFileStatus,
 )
@@ -73,6 +76,13 @@ class RecordTask(LiveEventListener):
         self._logger = logger.bind(**self._logger_context)
         self._auto_record_radio = auto_record_radio
         self._real_headers: Dict[str, str] = self._build_real_headers()
+
+        # 状态历史采样：每 10 秒记录一次，保留最近 1 小时（360 点），供前端曲线回放
+        self._history_interval = 10.0
+        self._history_maxlen = 360
+        self._history: deque = deque(maxlen=self._history_maxlen)
+        self._history_thread: Optional[asyncio.Task] = None
+        self._history_stop_event = asyncio.Event()
 
     def _build_real_headers(self) -> Dict[str, str]:
         return {
@@ -138,6 +148,51 @@ class RecordTask(LiveEventListener):
             postprocessing_path=self._postprocessor.postprocessing_path,
             postprocessing_progress=(self._postprocessor.postprocessing_progress),
         )
+
+    @property
+    def history(self) -> List[TaskStatusHistory]:
+        """最近 1 小时的状态历史采样点，按时间升序"""
+        return list(self._history)
+
+    async def _start_history_sampling(self) -> None:
+        if self._history_thread is not None:
+            return
+        self._history_stop_event.clear()
+        self._history_thread = asyncio.create_task(self._history_sampling_loop())
+
+    async def _stop_history_sampling(self) -> None:
+        if self._history_thread is None:
+            return
+        self._history_stop_event.set()
+        task, self._history_thread = self._history_thread, None
+        with suppress(asyncio.CancelledError):
+            await task
+
+    async def _history_sampling_loop(self) -> None:
+        while not self._history_stop_event.is_set():
+            try:
+                await asyncio.wait_for(
+                    self._history_stop_event.wait(), timeout=self._history_interval
+                )
+                break  # stop event set
+            except asyncio.TimeoutError:
+                pass
+            try:
+                self._record_history_sample()
+            except Exception as e:
+                self._logger.warning(f'Failed to record history sample: {repr(e)}')
+
+    def _record_history_sample(self) -> None:
+        recorder = self._recorder
+        if recorder.recording:
+            self._history.append(
+                TaskStatusHistory(
+                    timestamp=time.time(),
+                    rec_rate=recorder.rec_rate,
+                    rec_lag=recorder.rec_lag,
+                    dl_rate=recorder.dl_rate,
+                )
+            )
 
     @property
     def video_file_details(self) -> Iterator[VideoFileDetail]:
@@ -470,8 +525,10 @@ class RecordTask(LiveEventListener):
         await self._live.init()
         await self._setup()
         self._ready = True
+        await self._start_history_sampling()
 
     async def destroy(self) -> None:
+        await self._stop_history_sampling()
         await self._destroy()
         await self._live.deinit()
         self._ready = False

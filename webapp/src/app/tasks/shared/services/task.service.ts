@@ -15,6 +15,7 @@ import {
   AddTaskResult,
   VideoFileDetail,
   DanmakuFileDetail,
+  TaskStatusHistory,
 } from '../task.model';
 
 @Injectable({
@@ -33,6 +34,11 @@ export class TaskService {
   getTaskData(roomId: number): Observable<TaskData> {
     const url = this.url.makeApiUrl(`/api/v1/tasks/${roomId}/data`);
     return this.http.get<TaskData>(url);
+  }
+
+  getTaskStatusHistory(roomId: number): Observable<TaskStatusHistory[]> {
+    const url = this.url.makeApiUrl(`/api/v1/tasks/${roomId}/history`);
+    return this.http.get<TaskStatusHistory[]>(url);
   }
 
   getVideoFileDetails(roomId: number): Observable<VideoFileDetail[]> {

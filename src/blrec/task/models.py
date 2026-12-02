@@ -45,6 +45,14 @@ class TaskStatus:
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)
+class TaskStatusHistory:
+    timestamp: float  # unix 时间戳（秒）
+    rec_rate: float  # Number of Bytes per second
+    rec_lag: float  # seconds behind the live stream
+    dl_rate: float  # Number of Bytes per second
+
+
+@attr.s(auto_attribs=True, slots=True, frozen=True)
 class TaskParam:
     # OutputSettings
     out_dir: str

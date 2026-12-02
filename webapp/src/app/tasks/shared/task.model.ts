@@ -291,6 +291,13 @@ export interface StreamProfile {
   };
 }
 
+export interface TaskStatusHistory {
+  readonly timestamp: number;
+  readonly rec_rate: number;
+  readonly rec_lag: number;
+  readonly dl_rate: number;
+}
+
 export enum VideoFileStatus {
   RECORDING = 'recording',
   REMUXING = 'remuxing',

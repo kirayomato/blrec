@@ -30,6 +30,7 @@ from .task import (
     RecordTaskManager,
     TaskData,
     TaskParam,
+    TaskStatusHistory,
     VideoFileDetail,
 )
 from .webhook import WebHookEmitter
@@ -249,6 +250,9 @@ class Application:
 
     def get_task_data(self, room_id: int) -> TaskData:
         return self._task_manager.get_task_data(room_id)
+
+    def get_task_status_history(self, room_id: int) -> List[TaskStatusHistory]:
+        return self._task_manager.get_task_status_history(room_id)
 
     def get_all_task_data(self) -> Iterator[TaskData]:
         yield from self._task_manager.get_all_task_data()

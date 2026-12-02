@@ -17,6 +17,7 @@ import { TaskService } from '../shared/services/task.service';
 import {
   TaskData,
   DanmakuFileDetail,
+  TaskStatusHistory,
   VideoFileDetail,
 } from '../shared/task.model';
 
@@ -31,9 +32,11 @@ export class TaskDetailComponent implements OnInit, OnDestroy {
   taskData!: TaskData;
   videoFileDetails: VideoFileDetail[] = [];
   danmakuFileDetails: DanmakuFileDetail[] = [];
+  taskStatusHistory: TaskStatusHistory[] = [];
 
   loading: boolean = true;
   private dataSubscription?: Subscription;
+  private historySubscription?: Subscription;
 
   constructor(
     private route: ActivatedRoute,
@@ -55,11 +58,29 @@ export class TaskDetailComponent implements OnInit, OnDestroy {
     this.route.paramMap.subscribe((params: ParamMap) => {
       this.roomId = parseInt(params.get('id')!);
       this.syncData();
+      this.syncHistory();
     });
   }
 
   ngOnDestroy(): void {
     this.desyncData();
+    this.historySubscription?.unsubscribe();
+  }
+
+  private syncHistory(): void {
+    this.historySubscription?.unsubscribe();
+    this.historySubscription = this.taskService
+      .getTaskStatusHistory(this.roomId)
+      .pipe(
+        catchError((error: HttpErrorResponse) => {
+          this.notification.error('获取任务历史数据出错', error.message);
+          return of([]);
+        })
+      )
+      .subscribe((history) => {
+        this.taskStatusHistory = history;
+        this.changeDetector.markForCheck();
+      });
   }
 
   private syncData(): void {

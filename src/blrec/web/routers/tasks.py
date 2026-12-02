@@ -47,6 +47,12 @@ async def get_one_task_data(room_id: int) -> Dict[str, Any]:
     return attr.asdict(app.get_task_data(room_id))
 
 
+@router.get('/{room_id}/history', responses={**not_found_responses})
+async def get_task_status_history(room_id: int) -> List[Dict[str, Any]]:
+    """最近 1 小时的状态历史采样点（每 10 秒一个点），用于曲线回放"""
+    return [attr.asdict(h) for h in app.get_task_status_history(room_id)]
+
+
 @router.get('/{room_id}/param', responses={**not_found_responses})
 async def get_task_param(room_id: int) -> Dict[str, Any]:
     return attr.asdict(app.get_task_param(room_id))
