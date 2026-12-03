@@ -183,6 +183,8 @@ RecordTaskManager
 - 路由 path 与组件名不同名，需要对照：`''` → `SettingsComponent`（主页），`email-notification` / `serverchan-notification` / `pushdeer-notification` / `pushplus-notification` / `telegram-notification` / `bark-notification` / `gotify-notification`，以及 **`webhooks`（复数）** → `WebhookManagerComponent`
 - 每个子路由都配了对应的 Resolver（`settings/shared/services/*.resolver.ts`），靠 `resolve: { settings: ... }` 在进入组件前预取设置
 
+`core/http-interceptors/`：`auth.interceptor.ts`（注入 `X-API-KEY`，401 时提示重新输入并重试 `retry(3)`）、`timeout.interceptor.ts`（仅对 GET 请求加 20 秒 `timeout`，超时转成 `HttpErrorResponse(status: 0)` 交给调用方的 `catchError`；注册在 `index.ts` 数组**最外层**，使含 auth 重试在内的单次 GET 整体被封顶，兜住后端 `run_in_executor` 阻塞导致轮询永久挂起）。拦截器顺序按 outside-in 排列。
+
 `core/services/` 主要服务：
 - `setting.service.ts` - 设置读写（`getSettings` / `changeSettings` / `changeTaskOptions`）
 - `url.service.ts` - 拼 API 与 WebSocket URL（`makeApiUrl` / `makeWebSocketUrl`）
