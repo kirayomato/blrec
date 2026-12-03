@@ -21,12 +21,14 @@
       *ngIf="taskData"
       [loading]="loading"
       [taskStatus]="taskData.task_status"
+      [history]="taskStatusHistory"
     ></app-task-recording-detail>
 
     <app-task-network-detail
       *ngIf="taskData"
       [loading]="loading"
       [taskStatus]="taskData.task_status"
+      [history]="taskStatusHistory"
     ></app-task-network-detail>
 
     <app-task-postprocessing-detail

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from typing import TYPE_CHECKING, Optional
 
 from loguru import logger
 from reactivex import Observable
@@ -13,6 +14,9 @@ from blrec.utils import operators as utils_ops
 
 from ..stream_param_holder import StreamParamHolder
 
+if TYPE_CHECKING:
+    from .stream_url_resolver import StreamURLResolver
+
 __all__ = ('StreamParser',)
 
 
@@ -21,10 +25,12 @@ class StreamParser:
         self,
         stream_param_holder: StreamParamHolder,
         *,
+        stream_url_resolver: Optional[StreamURLResolver] = None,
         ignore_eof: bool = False,
         ignore_value_error: bool = False,
     ) -> None:
         self._stream_param_holder = stream_param_holder
+        self._stream_url_resolver = stream_url_resolver
         self._ignore_eof = ignore_eof
         self._ignore_value_error = ignore_value_error
 
@@ -50,9 +56,17 @@ class StreamParser:
             raise exc
         except EOFError:
             logger.debug(repr(exc))
+            self._rotate_routes()
         except FlvDataError:
             logger.warning(f'Failed to parse stream: {repr(exc)}')
             if 'Unsupported video codec: 12' in exc.args[0]:
                 self._stream_param_holder.codec_unavailable = True
+            else:
+                self._rotate_routes()
         except Exception:
             pass
+
+    def _rotate_routes(self) -> None:
+        # 流被提前关闭或数据损坏，多半是线路问题；换一条线路再重试
+        if self._stream_url_resolver is not None:
+            self._stream_url_resolver.rotate_routes()

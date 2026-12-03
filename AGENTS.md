@@ -98,7 +98,7 @@ npm test         # 单元测试
 后端顶层包（`src/blrec/`，按职责分类）：
 
 **录制与媒体**
-- `core/` - 核心录制逻辑。`recorder.py` 是录制主控，驱动 `stream_recorder.py`（FLV/HLS 两种实现由 `flv_stream_recorder_impl.py` / `hls_stream_recorder_impl.py` 提供）、`danmaku_receiver.py` / `raw_danmaku_receiver.py`（弹幕与原始弹幕的接收侧，cmd → 领域消息）、`danmaku_dumper.py`（弹幕→XML）、`raw_danmaku_dumper.py`（原始弹幕→JSONL）、`cover_downloader.py`（封面下载）、`metadata_provider.py`、`path_provider.py`、`stream_param_holder.py`、`statistics.py`
+- `core/` - 核心录制逻辑。`recorder.py` 是录制主控，驱动 `stream_recorder.py`（FLV/HLS 两种实现由 `flv_stream_recorder_impl.py` / `hls_stream_recorder_impl.py` 提供）、`danmaku_receiver.py` / `raw_danmaku_receiver.py`（弹幕与原始弹幕的接收侧，cmd → 领域消息）、`danmaku_dumper.py`（弹幕→XML）、`raw_danmaku_dumper.py`（原始弹幕→JSONL）、`cover_downloader.py`（封面下载）、`metadata_provider.py`、`path_provider.py`、`stream_param_holder.py`、`statistics.py`。`operators/recording_lag_monitor.py` 的 `RecordingLagMonitor` 统计录制落后直播的秒数（FLV 按 tag 时间戳增量；HLS 按 `PlaylistDumper.duration` 累计、切文件时先记入已完成部分），≥60s 走异常中心通知并触发 `StreamRecorderImpl.restart()` 断流重拉，数值经 `TaskStatus.rec_lag` 输出给前端。`operators/stream_url_resolver.py` 负责取流地址并在重启/重连时环形轮换线路：`rotate_routes()` 切到列表内下一条（不记失败、不拉黑），`reset()` 只清当前线路、保留 `_last_host`，因此重启后不会每次都落回第一个节点
 - `flv/` - FLV 流解析与元数据注入。含 AMF/AVC 编解码、`metadata_analysis.py` / `metadata_injection.py`（在 FLV 中读写 keyframe 元数据）、`bits_io.py` / `struct_io.py` 等底层 IO
 - `hls/` - HLS 流处理（TS 分片）
 - `danmaku/` - 弹幕文件层。`io.py` 负责 XML 读写（`<d>` / `<gift>` / `<guard>` / `<sc>` / `<toast>`）、`combination.py` 与 `concatenation.py` 处理多分片弹幕的合并
@@ -233,6 +233,8 @@ RecordTaskManager
 - **设置变更的时序**：`SettingsManager.change_settings()` 里若要在写入后拿到"旧值"，必须在 `update_settings()` **之前**读取 `dst_*`。写入之后 `dst` 已被覆盖，`dst.cookie != src.cookie` 之类的新旧比较恒为 False
 - **服务端写入的元数据要挡住客户端伪造**：`SettingsIn` 是客户端可控的输入模型。像"cookie 上次更新时刻""最近一次登录结果"这类只应由服务端写的字段，不能出现在 `SettingsIn` 所接受的子模型里 —— 做法是让 `SettingsIn.header` 用更窄的 `HeaderOptions`（只含 `user_agent` / `cookie`），同时在 `SettingsOut` 显式声明 `header: HeaderSettings`。若只在 `SettingsIn` 收窄而不覆盖 `SettingsOut`，pydantic 会把子类**静默降级**成父类，字段被丢掉
 - **弹幕 XML 写入前必须按 XML 1.0 字符集过滤**：`danmaku/io.py` 往 lxml 节点填 `uname` / `text` 时，只要含 `U+FFFE`、`U+FFFF` 或半个 emoji 造成的 lone surrogate（如 `'\ud83d'`），就抛 `ValueError: All strings must be XML compatible`，整个弹幕文件写入中断。原因是 lxml 只接受 XML 1.0 `Char` 产生式允许的字符，比 `unicodedata.category(c) != 'Cc'` 严得多（`Cs` / 非字符 `Cn` 都漏网）。现在 `remove_control_characters()` 按码位区间过滤，`record_value_serializer()` 也走它，新增写入字段别绕过这两个入口。真剔除字符时会打一条 WARNING（含码位、字段名、原文片段，同一码位 60 秒限流），日志里搜 `XML-incompatible` 即可反查脏数据来自哪条弹幕/哪个字段。万一写盘仍然失败，`_dumping_loop` 会把异常包成 `DanmakuWriteError`，message 里带原始消息的 `repr`（前端异常弹窗、`format_exception`、日志都能看到，`_handle_message` 的拆分就是为这层包装服务的），这层包装不要去掉
+- **录制重启必须非阻塞地切回事件循环**：`StreamRecorderImpl._emit_event()` 内部是 `_call_coroutine(...).result()`，会阻塞调用线程。落后监控是在采集线程或定时线程里触发重启的，此时若用 `_emit_event()` 发事件，线程卡在等事件循环，而事件循环正卡在 `_do_stop()` 的 `run_in_executor(thread.join)` 上等同一个线程 —— 两边互等、录制永久挂死。正确做法是 `_run_coroutine()` 只提交不等待，用 future 的 done callback 记录异常；`restart()` 持 `_stopped_lock` 执行，与外部 `start()` / `stop()` 串行，并在 `_do_stop` 期间用 `_restarting` 抑制 `stream_recording_completed`（否则 `Recorder` 会把整场录制停掉）。重启后 `rec_elapsed` 会从 0 重新计时：`_run()` 重新订阅统计运算符时就会 `reset()`
+- **换线路要先 `rotate_routes()` 再 `reset()`**：`reset()` 会清空 `_stream_urls`，反过来 `rotate_routes()` 只剩「清空 `_stream_params`、下次重拉 API」这一条路，多一次调用，新列表若仍只有一条就等于没换。`StreamURLResolver` 是**纯环形轮换**，不记失败也不拉黑，`reset()` 故意不清 `_last_host` —— 清了轮换就退化成「每次重启都用第一个」。FLV 的 EOF/`FlvDataError` 在 `StreamParser._before_retry` 里轮换，不经过上面两个异常处理器，新增错误类型时记得在那儿也接一份
 
 ### 前端
 

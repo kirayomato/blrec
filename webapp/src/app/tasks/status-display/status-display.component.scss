@@ -51,6 +51,15 @@
     @include text.elide-text-overflow;
   }
 
+  .rec-lag {
+    flex: none;
+    color: #faad14;
+
+    &.danger {
+      color: #ff4d4f;
+    }
+  }
+
   .quality {
     flex: none;
     margin-left: auto;

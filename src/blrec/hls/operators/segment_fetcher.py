@@ -201,5 +201,5 @@ class SegmentFetcher:
         logger.warning(
             'Fetch segments failed continuously, trying to update the stream url.'
         )
-        self._stream_url_resolver.reset()
         self._stream_url_resolver.rotate_routes()
+        self._stream_url_resolver.reset()

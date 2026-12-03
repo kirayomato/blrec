@@ -76,6 +76,16 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
             self._playlist_dumper.duration_updated,
         )
 
+        self._lag_monitor = core_ops.RecordingLagMonitor(
+            live.room_id, lambda: self._dl_statistics.rate
+        )
+        self._lag_monitor.attach(
+            self._playlist_dumper.duration_updated,
+            lambda: self._playlist_dumper.duration,
+            self._playlist_dumper.file_closed,
+        )
+        self._lag_monitor.lagging.subscribe(self._on_lagging)
+
         self._prober.profiles.subscribe(self._on_profile_updated)
         self._segment_dumper.file_opened.subscribe(self._on_video_file_opened)
         self._segment_dumper.file_closed.subscribe(self._on_video_file_closed)
@@ -104,6 +114,10 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
         self._limiter.duration_limit = value
 
     @property
+    def rec_lag(self) -> float:
+        return self._lag_monitor.lag
+
+    @property
     def metadata(self) -> Optional[hls_ops.MetaData]:
         return self._analyser.make_metadata()
 
@@ -115,8 +129,12 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
 
     def _on_start(self) -> None:
         self._ff_metadata_dumper.enable()
+        self._lag_monitor.reset()
+        self._lag_monitor.start()
 
     def _on_stop(self) -> None:
+        self._lag_monitor.stop()
+        self._lag_monitor.reset()
         self._ff_metadata_dumper.disable()
 
     def _run(self) -> None:

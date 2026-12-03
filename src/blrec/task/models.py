@@ -37,10 +37,19 @@ class TaskStatus:
     danmu_rate: float  # Number of Danmu per minutes
     real_stream_format: Optional[StreamFormat]
     real_quality_number: Optional[QualityNumber]
+    rec_lag: float = 0.0  # seconds behind the live stream
     recording_path: Optional[str] = None
     postprocessor_status: PostprocessorStatus = PostprocessorStatus.WAITING
     postprocessing_path: Optional[str] = None
     postprocessing_progress: Optional[Progress] = None
+
+
+@attr.s(auto_attribs=True, slots=True, frozen=True)
+class TaskStatusHistory:
+    timestamp: float  # unix 时间戳（秒）
+    rec_rate: float  # Number of Bytes per second
+    rec_lag: float  # seconds behind the live stream
+    dl_rate: float  # Number of Bytes per second
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)

@@ -9,7 +9,7 @@ import {
 
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import { Subscription, interval, of } from 'rxjs';
-import { catchError, concatAll, switchMap } from 'rxjs/operators';
+import { catchError, concatAll, exhaustMap } from 'rxjs/operators';
 
 import { retry } from 'src/app/shared/rx-operators';
 import { StorageService } from '../core/services/storage.service';
@@ -34,6 +34,14 @@ export class TasksComponent implements OnInit, OnDestroy {
 
   private dataSubscription?: Subscription;
 
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') {
+      this.syncTaskData();
+    } else {
+      this.desyncTaskData();
+    }
+  };
+
   constructor(
     private changeDetector: ChangeDetectorRef,
     private notification: NzNotificationService,
@@ -43,13 +51,7 @@ export class TasksComponent implements OnInit, OnDestroy {
     this.selection = this.retrieveSelection();
     this.reverse = this.retrieveReverse();
 
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        this.syncTaskData();
-      } else {
-        this.desyncTaskData();
-      }
-    });
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   ngOnInit(): void {
@@ -58,12 +60,12 @@ export class TasksComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.desyncTaskData();
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   onSelectionChanged(selection: DataSelection): void {
     this.selection = selection;
     this.storeSelection(selection);
-    this.desyncTaskData();
     this.syncTaskData();
   }
 
@@ -96,10 +98,11 @@ export class TasksComponent implements OnInit, OnDestroy {
   }
 
   private syncTaskData(): void {
+    this.desyncTaskData();
     this.dataSubscription = of(of(0), interval(1000))
       .pipe(
         concatAll(),
-        switchMap(() => this.taskService.getAllTaskData(this.selection)),
+        exhaustMap(() => this.taskService.getAllTaskData(this.selection)),
         catchError((error: HttpErrorResponse) => {
           this.notification.error('获取任务数据出错', error.message);
           throw error;

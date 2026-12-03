@@ -12,7 +12,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import { interval, of, Subscription, zip } from 'rxjs';
-import { catchError, concatAll, switchMap } from 'rxjs/operators';
+import { catchError, concatAll, exhaustMap } from 'rxjs/operators';
 import { retry } from 'src/app/shared/rx-operators';
 
 import { Metadata, RunningStatus, TaskData } from '../shared/task.model';
@@ -34,18 +34,20 @@ export class InfoPanelComponent implements OnInit, OnDestroy {
   readonly RunningStatus = RunningStatus;
   private dataSubscription?: Subscription;
 
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') {
+      this.syncData();
+    } else {
+      this.desyncData();
+    }
+  };
+
   constructor(
     private changeDetector: ChangeDetectorRef,
     private notification: NzNotificationService,
     private taskService: TaskService
   ) {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        this.syncData();
-      } else {
-        this.desyncData();
-      }
-    });
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   get fps(): string {
@@ -64,6 +66,7 @@ export class InfoPanelComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.desyncData();
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   isBlurayStreamQuality(): boolean {
@@ -77,10 +80,11 @@ export class InfoPanelComponent implements OnInit, OnDestroy {
   }
 
   private syncData(): void {
+    this.desyncData();
     this.dataSubscription = of(of(0), interval(1000))
       .pipe(
         concatAll(),
-        switchMap(() =>
+        exhaustMap(() =>
           zip(
             this.taskService.getStreamProfile(this.data.room_info.room_id),
             this.taskService.getMetadata(this.data.room_info.room_id)

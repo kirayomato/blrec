@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from typing import Optional, TypeVar
+from typing import TYPE_CHECKING, Optional, TypeVar
 
 import aiohttp
 import requests
@@ -11,6 +11,9 @@ from reactivex import Observable, abc
 from blrec.bili.live import Live
 from blrec.utils import operators as utils_ops
 from blrec.utils.mixins import AsyncCooperationMixin
+
+if TYPE_CHECKING:
+    from .stream_url_resolver import StreamURLResolver
 
 __all__ = ('ConnectionErrorHandler',)
 
@@ -25,11 +28,13 @@ class ConnectionErrorHandler(AsyncCooperationMixin):
         *,
         disconnection_timeout: Optional[int] = None,
         check_interval: int = 3,
+        stream_url_resolver: Optional[StreamURLResolver] = None,
     ) -> None:
         super().__init__()
         self._live = live
         self.disconnection_timeout = disconnection_timeout or 600  # seconds
         self.check_interval = check_interval
+        self._stream_url_resolver = stream_url_resolver
 
     def __call__(self, source: Observable[_T]) -> Observable[_T]:
         return self._handle(source).pipe(
@@ -49,6 +54,9 @@ class ConnectionErrorHandler(AsyncCooperationMixin):
                     requests.exceptions.ConnectionError,
                 ) as e:
                     logger.warning(repr(e))
+                    # 读超时等连接错误同样要换线路，否则重试会一直复用同一条
+                    if self._stream_url_resolver is not None:
+                        self._stream_url_resolver.rotate_routes()
                     if self._wait_for_connection_error():
                         observer.on_error(exc)
                     else:

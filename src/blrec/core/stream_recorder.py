@@ -129,6 +129,10 @@ class StreamRecorder(
         return self._impl.rec_rate
 
     @property
+    def rec_lag(self) -> float:
+        return self._impl.rec_lag
+
+    @property
     def out_dir(self) -> str:
         return self._impl.out_dir
 
@@ -228,6 +232,10 @@ class StreamRecorder(
 
     def cut_stream(self) -> bool:
         return self._impl.cut_stream()
+
+    async def restart(self) -> None:
+        """断开当前连接并从直播点重新拉流，用于追上直播进度。"""
+        await self._impl.restart()
 
     def update_progress_bar_info(self) -> None:
         self._impl.update_progress_bar_info()

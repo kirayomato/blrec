@@ -17,6 +17,18 @@
     }}</ng-template>
 
     <nz-statistic
+      [nzTitle]="'落后直播'"
+      [nzValueTemplate]="recordingLag"
+    ></nz-statistic>
+    <ng-template #recordingLag>
+      <span
+        [class.lagging]="taskStatus.rec_lag >= 10"
+        [class.severe]="taskStatus.rec_lag >= 30"
+        >{{ taskStatus.rec_lag | duration }}</span
+      >
+    </ng-template>
+
+    <nz-statistic
       [nzTitle]="'录制总计'"
       [nzValueTemplate]="recordedTotal"
     ></nz-statistic>
@@ -49,5 +61,12 @@
     [loading]="loading"
     [options]="initialChartOptions"
     [merge]="updatedChartOptions"
+  ></div>
+  <div
+    class="rec-lag-chart"
+    echarts
+    [loading]="loading"
+    [options]="initialLagChartOptions"
+    [merge]="updatedLagChartOptions"
   ></div>
 </nz-card>

@@ -4,7 +4,9 @@ import os
 import threading
 from abc import ABC, abstractmethod
 from concurrent.futures import Future
-from typing import Awaitable, TypeVar, final
+from typing import Awaitable, Coroutine, TypeVar, final
+
+from loguru import logger
 
 
 class SwitchableMixin(ABC):
@@ -130,7 +132,26 @@ class AsyncCooperationMixin(ABC):
             # workaround for `RuntimeError: no running event loop`
             submit_exception(exc)
 
-        self._call_coroutine(wrapper())
+        # 只提交不等待：调用方多为工作线程（采集/定时线程），
+        # 阻塞等待事件循环可能与 _do_stop 的 run_in_executor 互等。
+        coro = wrapper()
+        try:
+            future = self._run_coroutine(coro)
+        except RuntimeError:
+            # 事件循环已关闭（停机窗口），通知失败不能中断录制。
+            # 若回调尚未入队（coro 未被消费），静默丢弃避免 never awaited 警告。
+            if isinstance(coro, Coroutine):
+                coro.close()
+            logger.warning(f'Failed to submit exception: {exc!r}')
+            return
+        future.add_done_callback(self._log_submit_exception_failure)
+
+    @staticmethod
+    def _log_submit_exception_failure(future: 'Future[None]') -> None:
+        if future.cancelled():
+            return
+        if (exc := future.exception()) is not None:
+            logger.opt(exception=exc).error(f'Failed to submit exception')
 
     def _run_coroutine(self, coro: Awaitable[_T]) -> Future[_T]:
         return asyncio.run_coroutine_threadsafe(coro, self._loop)

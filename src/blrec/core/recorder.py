@@ -321,6 +321,13 @@ class Recorder(
             return self._danmaku_dumper.danmu_rate
 
     @property
+    def rec_lag(self) -> float:
+        if not self.danmaku_only:
+            return self._stream_recorder.rec_lag
+        else:
+            return 0.0
+
+    @property
     def danmu_total(self) -> int:
         return self._danmaku_dumper.danmu_total
 

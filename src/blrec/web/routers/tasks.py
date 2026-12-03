@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Dict, List
 
 import attr
@@ -47,6 +48,12 @@ async def get_one_task_data(room_id: int) -> Dict[str, Any]:
     return attr.asdict(app.get_task_data(room_id))
 
 
+@router.get('/{room_id}/history', responses={**not_found_responses})
+async def get_task_status_history(room_id: int) -> List[Dict[str, Any]]:
+    """最近 1 小时的状态历史采样点（每 10 秒一个点），用于曲线回放"""
+    return [attr.asdict(h) for h in app.get_task_status_history(room_id)]
+
+
 @router.get('/{room_id}/param', responses={**not_found_responses})
 async def get_task_param(room_id: int) -> Dict[str, Any]:
     return attr.asdict(app.get_task_param(room_id))
@@ -67,12 +74,19 @@ async def get_task_stream_profile(room_id: int) -> StreamProfile:
 
 @router.get('/{room_id}/videos', responses={**not_found_responses})
 async def get_task_video_file_details(room_id: int) -> List[Dict[str, Any]]:
-    return [attr.asdict(d) for d in app.get_task_video_file_details(room_id)]
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        None, lambda: [attr.asdict(d) for d in app.get_task_video_file_details(room_id)]
+    )
 
 
 @router.get('/{room_id}/danmakus', responses={**not_found_responses})
 async def get_task_danmaku_file_details(room_id: int) -> List[Dict[str, Any]]:
-    return [attr.asdict(d) for d in app.get_task_danmaku_file_details(room_id)]
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        None,
+        lambda: [attr.asdict(d) for d in app.get_task_danmaku_file_details(room_id)],
+    )
 
 
 @router.post('/info', response_model=ResponseMessage, responses={**not_found_responses})
@@ -111,6 +125,25 @@ async def cut_stream(room_id: int) -> ResponseMessage:
     if not app.cut_stream(room_id):
         raise ForbiddenError('The stream cannot been cut')
     return ResponseMessage(message='The stream cutting have been triggered')
+
+
+@router.post(
+    '/{room_id}/recorder/restart',
+    response_model=ResponseMessage,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={**not_found_responses, **forbidden_responses},
+)
+async def restart_task_recorder(
+    background_tasks: BackgroundTasks, room_id: int
+) -> ResponseMessage:
+    if not app.has_task(room_id):
+        raise NotFoundError(f'No task for the room {room_id}')
+
+    if not app.get_task_data(room_id).task_status.recorder_enabled:
+        raise ForbiddenError('The recorder is not enabled')
+
+    background_tasks.add_task(app.restart_task_recorder, room_id)
+    return ResponseMessage(message='Restarting the task recorder on the background')
 
 
 @router.post(

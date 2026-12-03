@@ -9,7 +9,7 @@ import { ActivatedRoute, ParamMap, Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { interval, of, Subscription, zip } from 'rxjs';
-import { catchError, concatAll, switchMap } from 'rxjs/operators';
+import { catchError, concatAll, exhaustMap } from 'rxjs/operators';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 
 import { retry } from 'src/app/shared/rx-operators';
@@ -17,6 +17,7 @@ import { TaskService } from '../shared/services/task.service';
 import {
   TaskData,
   DanmakuFileDetail,
+  TaskStatusHistory,
   VideoFileDetail,
 } from '../shared/task.model';
 
@@ -31,9 +32,19 @@ export class TaskDetailComponent implements OnInit, OnDestroy {
   taskData!: TaskData;
   videoFileDetails: VideoFileDetail[] = [];
   danmakuFileDetails: DanmakuFileDetail[] = [];
+  taskStatusHistory: TaskStatusHistory[] = [];
 
   loading: boolean = true;
   private dataSubscription?: Subscription;
+  private historySubscription?: Subscription;
+
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') {
+      this.syncData();
+    } else {
+      this.desyncData();
+    }
+  };
 
   constructor(
     private route: ActivatedRoute,
@@ -42,31 +53,45 @@ export class TaskDetailComponent implements OnInit, OnDestroy {
     private notification: NzNotificationService,
     private taskService: TaskService
   ) {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        this.syncData();
-      } else {
-        this.desyncData();
-      }
-    });
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   ngOnInit(): void {
     this.route.paramMap.subscribe((params: ParamMap) => {
       this.roomId = parseInt(params.get('id')!);
       this.syncData();
+      this.syncHistory();
     });
   }
 
   ngOnDestroy(): void {
     this.desyncData();
+    this.historySubscription?.unsubscribe();
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+  }
+
+  private syncHistory(): void {
+    this.historySubscription?.unsubscribe();
+    this.historySubscription = this.taskService
+      .getTaskStatusHistory(this.roomId)
+      .pipe(
+        catchError((error: HttpErrorResponse) => {
+          this.notification.error('获取任务历史数据出错', error.message);
+          return of([]);
+        })
+      )
+      .subscribe((history) => {
+        this.taskStatusHistory = history;
+        this.changeDetector.markForCheck();
+      });
   }
 
   private syncData(): void {
+    this.desyncData();
     this.dataSubscription = of(of(0), interval(1000))
       .pipe(
         concatAll(),
-        switchMap(() =>
+        exhaustMap(() =>
           zip(
             this.taskService.getTaskData(this.roomId),
             this.taskService.getVideoFileDetails(this.roomId),

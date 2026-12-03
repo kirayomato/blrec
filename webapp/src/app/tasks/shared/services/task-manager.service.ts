@@ -285,6 +285,23 @@ export class TaskManagerService {
     );
   }
 
+  restartRecorder(roomId: number) {
+    return this.taskService.restartTaskRecorder(roomId).pipe(
+      tap(
+        () => {
+          this.message.success(`[${roomId}] 已触发录制重启`);
+        },
+        (error: HttpErrorResponse) => {
+          if (error.status == 403) {
+            this.message.warning(`[${roomId}] 当前未在录制，无法重启`);
+          } else {
+            this.message.error(`[${roomId}] 重启录制出错: ${error.message}`);
+          }
+        }
+      )
+    );
+  }
+
   canCutStream(roomId: number) {
     return this.taskService.canCutStream(roomId).pipe(
       tap((ableToCutStream) => {

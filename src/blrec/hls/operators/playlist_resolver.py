@@ -113,4 +113,5 @@ class PlaylistResolver:
         if not isinstance(exc, NoNewSegments):
             return
         logger.warning('No new segments received, trying to update the stream url.')
+        self._stream_url_resolver.rotate_routes()
         self._stream_url_resolver.reset()

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from typing import TYPE_CHECKING, Dict, Iterator, Optional
+from typing import TYPE_CHECKING, Dict, Iterator, List, Optional
 
 import aiohttp
 from tenacity import retry, retry_if_exception_type, stop_after_delay, wait_exponential
@@ -15,7 +15,13 @@ from ..bili.exceptions import ApiRequestError
 from ..core.typing import MetaData
 from ..exception import NotFoundError, submit_exception
 from ..flv.operators import StreamProfile
-from .models import DanmakuFileDetail, TaskData, TaskParam, VideoFileDetail
+from .models import (
+    DanmakuFileDetail,
+    TaskData,
+    TaskParam,
+    TaskStatusHistory,
+    VideoFileDetail,
+)
 from .task import RecordTask
 
 if TYPE_CHECKING:
@@ -234,6 +240,10 @@ class RecordTaskManager:
         task = self._get_task(room_id, check_ready=True)
         return self._make_task_data(task)
 
+    def get_task_status_history(self, room_id: int) -> List[TaskStatusHistory]:
+        task = self._get_task(room_id, check_ready=True)
+        return task.history
+
     def get_all_task_data(self) -> Iterator[TaskData]:
         for task in filter(lambda t: t.ready, self._tasks.values()):
             yield self._make_task_data(task)
@@ -267,6 +277,13 @@ class RecordTaskManager:
     def cut_stream(self, room_id: int) -> bool:
         task = self._get_task(room_id, check_ready=True)
         return task.cut_stream()
+
+    async def restart_task_recorder(self, room_id: int) -> bool:
+        logger.debug(f'Restarting recorder for task {room_id}...')
+        task = self._get_task(room_id, check_ready=True)
+        result = await task.restart_recorder()
+        logger.debug(f'Restarted recorder for task {room_id}')
+        return result
 
     async def update_task_info(self, room_id: int) -> None:
         logger.debug(f'Updating info for task {room_id}...')
