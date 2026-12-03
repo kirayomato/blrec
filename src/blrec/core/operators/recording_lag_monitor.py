@@ -45,8 +45,10 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     FLV：管道中按 tag 时间戳增量计算，见 __call__。
     HLS：分片落盘后累计时长，再由定时线程采样，见 attach/start。
 
-    落后超过 lag_threshold 走异常通道通知；超过 restart_threshold 时
-    额外通过 lagging 通知录制器断流重拉（间隔 restart_interval）。
+    落后超过 lag_threshold 走异常通道通知；同时满足该阈值且在
+    restart_growth_window 内继续增长 restart_growth 秒时，
+    除补发一次通知外，还通过 lagging 通知录制器断流重拉
+    （间隔 repeat_interval）。落后达到两倍阈值时跳过增长确认直接重拉。
     """
 
     def __init__(
@@ -57,8 +59,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         lag_threshold: float = 60.0,
         interval: float = 60.0,
         repeat_interval: float = 600.0,
-        restart_threshold: float = 60.0,
-        restart_interval: float = 600.0,
+        restart_growth_window: float = 60.0,
+        restart_growth: float = 10.0,
         tick_interval: float = 5.0,
     ) -> None:
         super().__init__()
@@ -67,8 +69,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._lag_threshold = lag_threshold
         self._interval = interval
         self._repeat_interval = repeat_interval
-        self._restart_threshold = restart_threshold
-        self._restart_interval = restart_interval
+        self._restart_growth_window = restart_growth_window
+        self._restart_growth = restart_growth
         self._tick_interval = tick_interval
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -85,6 +87,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._last_log_wall: Optional[float] = None
         self._last_notify_wall: Optional[float] = None
         self._last_restart_wall: Optional[float] = None
+        self._restart_sample_wall: Optional[float] = None
+        self._restart_sample_lag: float = 0.0
         self._lag: float = 0.0
 
     @property
@@ -104,6 +108,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._last_ts = None
             self._last_log_wall = None
             self._last_notify_wall = None
+            self._restart_sample_wall = None
             self._lag = 0.0
 
     def start(self) -> None:
@@ -226,18 +231,34 @@ class RecordingLagMonitor(AsyncCooperationMixin):
                 self._last_notify_wall = None
 
             restarting = False
-            if lag >= self._restart_threshold:
-                # 重启间隔不随 reset() 复位：重启后落后量归零，
-                # 若同一条链路依然很慢，避免每次到阈值就切一次文件。
-                if self._last_restart_wall is None or (
-                    now - self._last_restart_wall >= self._restart_interval
-                ):
+            # 重启间隔不随 reset() 复位：重启后落后量归零，
+            # 若同一条链路依然很慢，避免每次到阈值就切一次文件。
+            restart_eligible = self._last_restart_wall is None or (
+                now - self._last_restart_wall >= self._repeat_interval
+            )
+            if lag >= self._lag_threshold * 2:
+                # 达到两倍阈值：不做增长确认，直接请求重启
+                self._restart_sample_wall = None
+                if restart_eligible:
                     self._last_restart_wall = now
                     restarting = True
+            elif lag >= self._lag_threshold:
+                if self._restart_sample_wall is None:
+                    self._restart_sample_wall = now
+                    self._restart_sample_lag = lag
+                elif now - self._restart_sample_wall >= self._restart_growth_window:
+                    growth = lag - self._restart_sample_lag
+                    self._restart_sample_wall = now
+                    self._restart_sample_lag = lag
+                    if growth >= self._restart_growth and restart_eligible:
+                        self._last_restart_wall = now
+                        restarting = True
+            else:
+                self._restart_sample_wall = None
 
         if logging:
             self._log_progress(lag, media, elapsed)
-        if notifying:
+        if notifying or restarting:
             self._notify(lag, media, elapsed)
         if restarting:
             logger.warning(f'Recording lagged behind by {lag:.0f}s, requesting restart')

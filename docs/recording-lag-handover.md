@@ -80,17 +80,19 @@ WARNING | 27628019 - Recording lagged behind by 4320s, requesting restart
   FLV: tag.timestamp ───▶│                              │
                          │  _update(media)              │──▶ 每 60s: logger.debug 进度
   HLS: EXTINF 累计   ───▶│  lag = elapsed - (media-base) │──▶ ≥60s: submit_exception
-       + 5s 定时采样      │                              │──▶ ≥60s: lagging.on_next()
-                         └──────────────────────────────┘        （节流 600s）
+       + 5s 定时采样      │                              │──▶ ≥60s 且 60s 内增 ≥10s:
+                         └──────────────────────────────┘        lagging.on_next()（节流 600s）
 ```
+
+重启触发时会再补发一条异常通知，与 `lagging` 同一 tick 发出；若该 tick 本就该通知，则只发一条。落后达到两倍阈值（默认 120s）时跳过增长确认直接请求重启，但仍受 600s 节流。
 
 关键成员：
 
 | 成员 | 作用 |
 |---|---|
 | `lag` | 当前落后秒数（滚动值） |
-| `lagging: Observable[float]` | 达到重启阈值时发出信号 |
-| `reset()` | 复位起点、偏移、日志/通知节流；**不复位 `_last_restart_wall`** |
+| `lagging: Observable[float]` | 达到重启阈值且延迟仍在增长时发出信号 |
+| `reset()` | 复位起点、偏移、日志/通知节流与增长采样；**不复位 `_last_restart_wall`** |
 | `__call__(source)` | FLV 管道运算符 |
 | `attach(duration_updated, duration_provider, file_closed)` | HLS 数据绑定 |
 | `start()` / `stop()` | HLS 的 5 秒定时采样线程 |
@@ -218,18 +220,18 @@ StreamRecorderImpl.rec_lag=0.0 ─┘        （包装层代理）        （门
 
 ## 5. 配置项
 
-后端阈值全部集中在 `RecordingLagMonitor.__init__`（`src/blrec/core/operators/recording_lag_monitor.py:56`）：
+后端阈值全部集中在 `RecordingLagMonitor.__init__`（`src/blrec/core/operators/recording_lag_monitor.py:53`）：
 
 | 参数 | 默认 | 含义 |
 |---|---|---|
-| `lag_threshold` | `60.0` | 落后多少秒触发异常通知 |
-| `repeat_interval` | `600.0` | 同一轮落后中通知的最小间隔 |
-| `restart_threshold` | `60.0` | 落后多少秒触发断流重启 |
-| `restart_interval` | `600.0` | 两次重启的最小间隔（跨 `reset()` 保持） |
+| `lag_threshold` | `60.0` | 落后多少秒触发异常通知，同时也是进入重启判定的门槛 |
+| `repeat_interval` | `600.0` | 通知节流与重启节流共用的最小间隔（重启节流跨 `reset()` 保持） |
+| `restart_growth_window` | `60.0` | 判定延迟是否仍在增长的采样窗口（秒） |
+| `restart_growth` | `10.0` | 一个窗口内落后量至少增加多少秒才触发重启 |
 | `interval` | `60.0` | 进度日志间隔 |
 | `tick_interval` | `5.0` | HLS 定时采样周期（FLV 不用） |
 
-复位条件：落后回落到阈值一半以下（30s）时清空通知节流，允许下一轮重新提醒。
+复位条件：落后回落到阈值一半以下（30s）时清空通知节流，允许下一轮重新提醒；回落到 `lag_threshold` 以下时清空增长采样，重新计时。延迟超过阈值但一个窗口内不再增长（或增量不足）时不重启；达到 `2 × lag_threshold`（默认 120s）时跳过增长确认直接重启，仍受 `repeat_interval` 节流。
 
 前端阈值是模板里的**硬编码字面量**（`>= 10` 黄、`>= 30` 红），与后端不同源。要统一得把阈值做成接口字段，本次未做。
 
@@ -322,7 +324,7 @@ grep "Total duration lost" "$L"                                         # 仅 HL
 - **落后监控**（已提交于 `380987c`）：还原 14 个文件，无数据迁移、无配置兼容问题；前端需重新 `npm run build`。
 - **选路策略**（第 12 节，未提交）：还原上表中 8 个文件即可，`git checkout -- src/blrec/core/operators/stream_url_resolver.py src/blrec/core/operators/stream_parser.py src/blrec/core/operators/connection_error_handler.py src/blrec/core/operators/request_exception_handler.py src/blrec/core/flv_stream_recorder_impl.py src/blrec/hls/operators/segment_fetcher.py src/blrec/hls/operators/playlist_resolver.py src/blrec/core/stream_recorder_impl.py`。回滚后 `rotate_routes()` 回到空实现，行为与原来一致（即不轮换），不影响录制。
 
-若只想关掉自动重启而保留日志与可视化，最小改法是把 `restart_threshold` 调到一个不可能达到的值（如 `1e9`），无需动代码结构。
+若只想关掉自动重启而保留日志与可视化，最小改法是把 `lag_threshold` 调到一个不可能达到的值（如 `1e9`），无需动代码结构；但这样也会同时关掉异常通知。
 
 若只想关掉轮换，把各调用点的 `rotate_routes()` 去掉即可（`ConnectionErrorHandler.on_error`、两处 `_before_retry`、`StreamParser._before_retry`），resolver 会退回「每次重拉地址、按 `_pick_index()` 选第一条」的原始行为。
 
