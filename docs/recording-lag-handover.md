@@ -268,7 +268,7 @@ cd webapp && npm run build
 
 ## 8. 已知限制与副作用
 
-1. **重启后 `rec_elapsed` 从 0 重新计时**。`_run()` 重新订阅统计运算符时就会 `reset()`。页面上「录制用时」会跳变，这是重启的固有代价，不是 bug。
+1. **落后触发的重启保留统计**。`_on_lagging` 走 `restart(keep_statistics=True)`，`_do_start()` 在重启时调用 `Statistics.resume()`（保留累计字节数与 `_start_time`），页面上「录制用时 / 录制总计」不再跳回 0；`rec_rate` / `dl_rate` 会因重连短暂掉速。手动重启（`restart()` 默认参数）仍清零。
 2. **每次重启切一个新视频文件**，旧文件按正常完成流程进后处理（转 mp4）。链路持续很慢时最多每 10 分钟切一个。
 3. **HLS 首个分片落盘前 `rec_lag` 为 0**（没有基准）；若一开始就完全拉不到分片，只能靠 `NoNewSegments` 那批 warning 与 `disconnection_timeout` 发现。
 4. **HLS 切文件瞬间可能短暂少算**：`_on_file_closed` 把 `duration` 累进 `base` 后，`PlaylistDumper` 的 `duration` 要到 `file_opened` 才归零，这段窗口内 `base + provider()` 会双计一个文件的时长。窗口是两个同步回调之间的极短时间，且下次 `file_opened` 后即恢复；只在恰好在窗口内采样时可见。若要彻底消除，可在 `_on_file_closed` 里同时把 provider 置空直到下一次 `duration_updated`。

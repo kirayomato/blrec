@@ -32,8 +32,10 @@ class StreamStatistics:
     def reset(self) -> None:
         self._statistics.reset()
 
+    def resume(self) -> None:
+        self._statistics.resume()
+
     def __call__(self, source: Observable[io.RawIOBase]) -> Observable[io.RawIOBase]:
-        self.reset()
         return self._calc(source)
 
     def _calc(self, source: Observable[io.RawIOBase]) -> Observable[io.RawIOBase]:

@@ -125,6 +125,7 @@ class StreamRecorderImpl(
         self._stream_available_time: Optional[int] = None
         self._hls_stream_available_time: Optional[int] = None
         self._restarting: bool = False
+        self._keep_statistics: bool = False
 
     @property
     def stream_url(self) -> str:
@@ -296,6 +297,12 @@ class StreamRecorderImpl(
         self._logger.debug('Starting stream recorder...')
         self._on_start()
         self._reset()
+        if self._keep_statistics:
+            self._rec_statistics.resume()
+            self._dl_statistics.resume()
+        else:
+            self._rec_statistics.reset()
+            self._dl_statistics.reset()
         self._run()
         self._logger.debug('Started stream recorder')
 
@@ -316,31 +323,33 @@ class StreamRecorderImpl(
     def _on_stop(self) -> None:
         pass
 
-    async def restart(self) -> None:
+    async def restart(self, *, keep_statistics: bool = False) -> None:
         """断开当前连接并从直播点重新拉流，用于追上直播进度。"""
         try:
-            await self._do_restart()
+            await self._do_restart(keep_statistics=keep_statistics)
         except Exception:
             # 此处锁已释放：上层收到结束事件后会回头调 stop()，它要拿同一把锁
             await self._emit('stream_recording_completed')
             raise
 
-    async def _do_restart(self) -> None:
+    async def _do_restart(self, *, keep_statistics: bool = False) -> None:
         async with self._stopped_lock:
             if self._stopped or self._restarting:
                 return
             self._restarting = True
+            self._keep_statistics = keep_statistics
             try:
                 await self._do_stop()
                 await self._do_start()
             finally:
+                self._keep_statistics = False
                 self._restarting = False
 
     def _on_lagging(self, lag: float) -> None:
         # 回调来自采集线程或定时线程，必须非阻塞地切回事件循环：
         # 阻塞等待 _do_stop 的 join 会与当前线程互等。
         try:
-            future = self._run_coroutine(self.restart())
+            future = self._run_coroutine(self.restart(keep_statistics=True))
         except Exception as e:
             self._logger.warning(f'Failed to restart stream recorder: {repr(e)}')
             return

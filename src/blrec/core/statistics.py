@@ -54,6 +54,13 @@ class Statistics:
 
         self._frozen = False
 
+    def resume(self) -> None:
+        if not self._frozen:
+            return
+        self._last_time = time.monotonic()
+        self._last_count = self._count
+        self._frozen = False
+
     def submit(self, count: int) -> None:
         if not self._frozen:
             self._count += count
