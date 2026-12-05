@@ -12,6 +12,8 @@ from tqdm import tqdm
 
 from blrec.path.helpers import video_path
 
+from .ffmpeg_limits import FFMPEG_THREADS, lower_process_priority
+
 __all__ = 'RemuxingResult', 'remux_video'
 
 
@@ -126,7 +128,7 @@ def remux_video(
                 cmd = f'ffmpeg -i "{in_path}"'
                 if metadata_path is not None:
                     cmd += f' -i "{metadata_path}" -map_metadata 1'
-                cmd += ' -codec copy'
+                cmd += f' -codec copy -threads {FFMPEG_THREADS}'
                 if remove_filler_data:
                     # https://forum.doom9.org/showthread.php?t=152051
                     # ISO_IEC_14496-10_2020(E)
@@ -143,6 +145,7 @@ def remux_video(
                         args, stderr=PIPE, encoding='utf8', errors='backslashreplace'
                     ) as process:
                         assert process.stderr is not None
+                        lower_process_priority(process.pid)
                         while not disposed:
                             line = process.stderr.readline()
                             if not line:

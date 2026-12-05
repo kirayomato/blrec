@@ -102,7 +102,7 @@ npm test         # 单元测试
 - `flv/` - FLV 流解析与元数据注入。含 AMF/AVC 编解码、`metadata_analysis.py` / `metadata_injection.py`（在 FLV 中读写 keyframe 元数据）、`bits_io.py` / `struct_io.py` 等底层 IO
 - `hls/` - HLS 流处理（TS 分片）
 - `danmaku/` - 弹幕文件层。`io.py` 负责 XML 读写（`<d>` / `<gift>` / `<guard>` / `<sc>` / `<toast>`）、`combination.py` 与 `concatenation.py` 处理多分片弹幕的合并
-- `postprocess/` - 后处理。`postprocessor.py` 编排、`remux.py`（FLV→MP4）、`ffmpeg_metadata.py`
+- `postprocess/` - 后处理。`postprocessor.py` 编排、`remux.py`（FLV→MP4）、`ffmpeg_metadata.py`、`ffmpeg_limits.py`（ffmpeg 子进程的性能限制：`FFMPEG_THREADS` 写死为 2、`FFMPEG_MAX_CONCURRENCY` 取可用 CPU 核数，`ffmpeg_slot()` 是跨任务共用的并发信号量，`lower_process_priority()` 在 POSIX 上把子进程降到 nice 10 + ionice 最低档、Windows 上直接跳过）
 
 **B 站接口**
 - `bili/` - B 站 API 与弹幕协议。`api.py`（`WebApi` / `AppApi`）、`danmaku_client.py`（WS 客户端，16 字节包头解包 + `DanmakuCommand` 枚举）、`live.py` / `live_monitor.py`（直播间信息与开播监听）、`wbi.py`（wbi 签名）、`gift_v2.py`（protobuf 礼物消息）、`net.py`（HTTP 会话）、`helpers.py`（含 `get_nav` 等）。`test/` 是该模块内嵌的测试目录

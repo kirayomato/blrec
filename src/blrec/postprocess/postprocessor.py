@@ -29,6 +29,7 @@ from ..path import (
     record_metadata_path,
 )
 from ..utils.mixins import AsyncCooperationMixin, AsyncStoppableMixin, SupportDebugMixin
+from .ffmpeg_limits import ffmpeg_slot
 from .ffmpeg_metadata import make_metadata_file
 from .helpers import (
     discard_file,
@@ -417,7 +418,8 @@ class Postprocessor(
             in_path = playlist_path(in_path)
 
         self._logger.info(f"Remuxing '{in_path}' to '{out_path}' ...")
-        remux_result = await self._remux_video(in_path, out_path, metadata_path)
+        async with ffmpeg_slot():
+            remux_result = await self._remux_video(in_path, out_path, metadata_path)
 
         if remux_result.is_successful():
             self._logger.info(f"Successfully remuxed '{in_path}' to '{out_path}'")
