@@ -60,7 +60,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         interval: float = 60.0,
         repeat_interval: float = 600.0,
         restart_growth_window: float = 60.0,
-        restart_growth: float = 10.0,
+        restart_growth: float = 20.0,
         tick_interval: float = 5.0,
     ) -> None:
         super().__init__()
