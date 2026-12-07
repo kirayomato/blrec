@@ -402,6 +402,10 @@ class Recorder(
         else:
             return self._stream_recorder.cut_stream()
 
+    async def restart(self) -> None:
+        """断开当前连接并从直播点重新拉流，用于追上直播进度。"""
+        await self._stream_recorder.restart()
+
     async def on_live_began(self, live: Live) -> None:
         self._logger.info('The live has began')
         self._print_live_info()
