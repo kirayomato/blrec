@@ -175,9 +175,14 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         with self._lock:
             self._duration_base += self._duration_provider()
 
-    def _notify(self, lag: float, media: float, elapsed: float) -> None:
+    def _notify(
+        self, lag: float, media: float, elapsed: float, restarting=False
+    ) -> None:
         exc = RecordingLaggingError(self._room_id, lag, media, elapsed)
-        logger.warning(f'{exc}')
+        msg = str(exc)
+        if restarting:
+            msg += "Restart Recorder"
+        logger.warning(msg)
         # 非阻塞提交；失败由 AsyncCooperationMixin 的 done callback 记日志
         self._submit_exception(exc)
 
@@ -259,7 +264,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         if logging:
             self._log_progress(lag, media, elapsed)
         if notifying or restarting:
-            self._notify(lag, media, elapsed)
+            self._notify(lag, media, elapsed, restarting)
         if restarting:
             logger.warning(f'Recording lagged behind by {lag:.0f}s, requesting restart')
             self._lagging.on_next(lag)
