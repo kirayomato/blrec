@@ -23,8 +23,17 @@
       </tr>
     </thead>
     <tbody>
+      <ng-template #dash>—</ng-template>
       <tr *ngFor="let data of fileDetailsTable.data; trackBy: trackByPath">
         <td title="{{ data.path }}">{{ data.path | filename }}</td>
+        <td>
+          <ng-container *ngIf="data.startMs !== null; else dash">
+            {{ data.startMs | date: 'yyyy-MM-dd HH:mm:ss' }} ~
+            {{ data.endMs | date: 'yyyy-MM-dd HH:mm:ss' }}
+          </ng-container>
+        </td>
+        <td>{{ durationText(data) }}</td>
+        <td>{{ danmuCountText(data) }}</td>
         <td title="{{ data.size | number }}">{{ data.size | filesize }}</td>
         <td title="{{ data.status }}" class="status {{ data.status }}">
           {{ data.status | filestatus }}

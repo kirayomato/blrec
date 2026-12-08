@@ -4,7 +4,7 @@ import time
 from collections import deque
 from contextlib import suppress
 from pathlib import PurePath
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from blrec.bili.danmaku_client import DanmakuClient
 from blrec.bili.api import BASE_HEADERS
@@ -23,8 +23,10 @@ from blrec.event.event_submitters import (
 from blrec.flv.metadata_injection import InjectingProgress
 from blrec.flv.operators import StreamProfile
 from blrec.postprocess import DeleteStrategy, Postprocessor, PostprocessorStatus
+from blrec.postprocess.helpers import probe_video_duration
 from blrec.postprocess.remux import RemuxingProgress
 from blrec.setting.typing import RecordingMode
+from blrec.utils.string import parse_recording_time
 from blrec.bili.live_monitor import LiveEventListener
 from loguru import logger
 
@@ -83,6 +85,12 @@ class RecordTask(LiveEventListener):
         self._history: deque = deque(maxlen=self._history_maxlen)
         self._history_thread: Optional[asyncio.Task] = None
         self._history_stop_event = asyncio.Event()
+
+        # 文件详情里的时长/条数只在文件不再写入后探测一次，避免每秒轮询重复读取
+        self._video_info_cache: Dict[
+            str, Tuple[Optional[float], Optional[float], Optional[float]]
+        ] = {}
+        self._danmu_count_cache: Dict[str, Optional[int]] = {}
 
     def _build_real_headers(self) -> Dict[str, str]:
         return {
@@ -195,6 +203,47 @@ class RecordTask(LiveEventListener):
                 )
             )
 
+    def _probe_video_info(
+        self, path: str
+    ) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+        cached = self._video_info_cache.get(path)
+        if cached is not None:
+            return cached
+
+        duration = probe_video_duration(path)
+        start = parse_recording_time(PurePath(path).stem)
+        if start is None:
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                mtime = None
+            if mtime is not None:
+                start = mtime - duration if duration else mtime
+        end = start + duration if start is not None and duration is not None else None
+
+        info = (start, end, duration)
+        self._video_info_cache[path] = info
+        return info
+
+    def _count_danmu(self, path: str) -> Optional[int]:
+        if path in self._danmu_count_cache:
+            return self._danmu_count_cache[path]
+
+        count = 0
+        try:
+            with open(path, 'rb') as file:
+                for line in file:
+                    if b'<d ' in line:
+                        count += 1
+        except OSError as e:
+            self._logger.warning(f'Failed to count danmu in {path!r}: {e!r}')
+            result: Optional[int] = None
+        else:
+            result = count
+
+        self._danmu_count_cache[path] = result
+        return result
+
     @property
     def video_file_details(self) -> Iterator[VideoFileDetail]:
         recording_paths = set(self._recorder.get_recording_files())
@@ -235,7 +284,21 @@ class RecordTask(LiveEventListener):
                 # disabling recorder by force or stoping task by force
                 status = VideoFileStatus.UNKNOWN
 
-            yield VideoFileDetail(path=path, size=size, status=status)
+            info: Tuple[Optional[float], Optional[float], Optional[float]]
+            if not exists or path in recording_paths:
+                info = (None, None, None)
+            else:
+                info = self._probe_video_info(path)
+            start, end, duration = info
+
+            yield VideoFileDetail(
+                path=path,
+                size=size,
+                status=status,
+                start_time=start,
+                end_time=end,
+                duration=duration,
+            )
 
     @property
     def danmaku_file_details(self) -> Iterator[DanmakuFileDetail]:
@@ -266,7 +329,13 @@ class RecordTask(LiveEventListener):
                 # disabling recorder by force or stoping task by force
                 status = DanmukuFileStatus.UNKNOWN
 
-            yield DanmakuFileDetail(path=path, size=size, status=status)
+            count = None
+            if exists and path not in recording_paths:
+                count = self._count_danmu(path)
+
+            yield DanmakuFileDetail(
+                path=path, size=size, status=status, danmu_count=count
+            )
 
     @property
     def base_api_urls(self) -> List[str]:

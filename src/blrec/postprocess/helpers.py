@@ -77,33 +77,33 @@ async def move_to_discard(
         await move_file_to_discard(path, log_level)
 
 
-async def get_video_duration(path: str) -> Optional[float]:
+def probe_video_duration(path: str) -> Optional[float]:
     """Get video duration in seconds via ffprobe, None if failed."""
 
-    loop = asyncio.get_running_loop()
-
-    def _probe() -> Optional[float]:
-        args = [
-            'ffprobe',
-            '-v',
-            'error',
-            '-show_entries',
-            'format=duration',
-            '-of',
-            'json',
-            path,
-        ]
+    args = [
+        'ffprobe',
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'json',
+        path,
+    ]
+    try:
         with Popen(args, stdout=PIPE, stderr=PIPE) as process:
             stdout, _stderr = process.communicate(timeout=10)
         data = json.loads(stdout)
         duration = data.get('format', {}).get('duration')
         return float(duration) if duration is not None else None
-
-    try:
-        return await loop.run_in_executor(None, _probe)
     except Exception as e:
         logger.warning(f'Failed to get duration of {path!r}, due to: {repr(e)}')
         return None
+
+
+async def get_video_duration(path: str) -> Optional[float]:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, probe_video_duration, path)
 
 
 async def get_video_bitrate(path: str) -> Optional[int]:

@@ -19,12 +19,16 @@ import {
 } from '../../shared/task.model';
 
 type FileDetail = VideoFileDetail | DanmakuFileDetail;
+type FileDetailRow = FileDetail & {
+  startMs: number | null;
+  endMs: number | null;
+};
 interface ColumnItem {
   name: string;
-  sortFn: NzTableSortFn<FileDetail> | null;
+  sortFn: NzTableSortFn<FileDetailRow> | null;
   sortOrder: NzTableSortOrder | null;
   sortDirections: NzTableSortOrder[];
-  filterFn: NzTableFilterFn<FileDetail> | null;
+  filterFn: NzTableFilterFn<FileDetailRow> | null;
   listOfFilter: NzTableFilterList;
   filterMultiple: boolean;
 }
@@ -50,7 +54,7 @@ export class TaskFileDetailComponent implements OnChanges {
 
   readonly VideoFileStatus = VideoFileStatus;
 
-  fileDetails: FileDetail[] = [];
+  fileDetails: FileDetailRow[] = [];
 
   columns: ColumnItem[] = [
     {
@@ -75,9 +79,39 @@ export class TaskFileDetailComponent implements OnChanges {
       },
     },
     {
+      name: '录制区间',
+      sortOrder: null,
+      sortFn: (a: FileDetailRow, b: FileDetailRow) =>
+        (a.startMs ?? 0) - (b.startMs ?? 0),
+      sortDirections: ['ascend', 'descend', null],
+      filterMultiple: true,
+      listOfFilter: [],
+      filterFn: null,
+    },
+    {
+      name: '视频长度',
+      sortOrder: null,
+      sortFn: (a: FileDetailRow, b: FileDetailRow) =>
+        (videoDuration(a) ?? 0) - (videoDuration(b) ?? 0),
+      sortDirections: ['ascend', 'descend', null],
+      filterMultiple: true,
+      listOfFilter: [],
+      filterFn: null,
+    },
+    {
+      name: '弹幕条数',
+      sortOrder: null,
+      sortFn: (a: FileDetailRow, b: FileDetailRow) =>
+        (danmuCount(a) ?? 0) - (danmuCount(b) ?? 0),
+      sortDirections: ['ascend', 'descend', null],
+      filterMultiple: true,
+      listOfFilter: [],
+      filterFn: null,
+    },
+    {
       name: '大小',
       sortOrder: null,
-      sortFn: (a: FileDetail, b: FileDetail) => a.size - b.size,
+      sortFn: (a: FileDetailRow, b: FileDetailRow) => a.size - b.size,
       sortDirections: ['ascend', 'descend', null],
       filterMultiple: true,
       listOfFilter: [],
@@ -110,10 +144,46 @@ export class TaskFileDetailComponent implements OnChanges {
   constructor() {}
 
   ngOnChanges() {
-    this.fileDetails = [...this.videoFileDetails, ...this.danmakuFileDetails];
+    this.fileDetails = [...this.videoFileDetails, ...this.danmakuFileDetails].map(
+      (item) => ({
+        ...item,
+        startMs: toMilliseconds('start_time' in item ? item.start_time : null),
+        endMs: toMilliseconds('end_time' in item ? item.end_time : null),
+      })
+    );
   }
 
-  trackByPath(index: number, data: FileDetail): string {
+  durationText(data: FileDetailRow): string {
+    const duration = videoDuration(data);
+    return duration === null ? '—' : formatDuration(duration);
+  }
+
+  danmuCountText(data: FileDetailRow): string {
+    const count = danmuCount(data);
+    return count === null ? '—' : `${count}`;
+  }
+
+  trackByPath(index: number, data: FileDetailRow): string {
     return data.path;
   }
+}
+
+function toMilliseconds(time: number | null): number | null {
+  return time !== null ? time * 1000 : null;
+}
+
+function videoDuration(data: FileDetail): number | null {
+  return 'duration' in data ? data.duration : null;
+}
+
+function danmuCount(data: FileDetail): number | null {
+  return 'danmu_count' in data ? data.danmu_count : null;
+}
+
+function formatDuration(seconds: number): string {
+  const total = Math.round(seconds);
+  const pad = (value: number) => `${value}`.padStart(2, '0');
+  return `${pad(Math.floor(total / 3600))}:${pad(
+    Math.floor((total % 3600) / 60)
+  )}:${pad(total % 60)}`;
 }

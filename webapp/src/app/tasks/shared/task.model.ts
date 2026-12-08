@@ -319,12 +319,16 @@ export interface VideoFileDetail {
   readonly path: string;
   readonly size: number;
   readonly status: VideoFileStatus;
+  readonly start_time: number | null;
+  readonly end_time: number | null;
+  readonly duration: number | null;
 }
 
 export interface DanmakuFileDetail {
   readonly path: string;
   readonly size: number;
   readonly status: DanmakuFileStatus;
+  readonly danmu_count: number | null;
 }
 
 export interface AddTaskResult extends ResponseMessage {

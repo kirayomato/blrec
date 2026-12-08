@@ -214,6 +214,12 @@ RecordTaskManager
 - 录像时间**优先取文件名时间戳**（`YYYY-MM-DD-HHMMSS` 或 14 位紧凑格式），解析不出才退回 `mtime`
 - 同一响应里带上输出目录所在分区的 `disk_total` / `disk_free`（`shutil.disk_usage`）；输出目录还没创建时逐级向上取父目录所在分区，取不到则两字段为 `null`，前端据此决定是否显示「磁盘剩余」
 
+### 任务文件详情数据口径
+
+- `GET /api/v1/tasks/{room_id}/videos` 与 `/danmakus` 返回 `VideoFileDetail` / `DanmakuFileDetail`（`task/models.py`），前端对应 `webapp/src/app/tasks/shared/task.model.ts`，字段名一致（snake_case）
+- 视频的 `start_time` / `end_time` / `duration` 与弹幕的 `danmu_count` 只对**不再写入的文件**统计；录制中的文件返回 `null`，前端显示「—」
+- 起点取文件名时间戳（`utils/string.py::parse_recording_time()`，与文件统计页共用），取不到用 `mtime`；终点 = 起点 + 时长。时长来自 `ffprobe`，按路径缓存；弹幕条数数 XML 的 `<d ` 行，同样按路径缓存。前端用 `startMs` / `endMs` 交给 Angular `date` 管道，时长显示 `HH:mm:ss`
+
 ## Common Gotchas
 
 ### 环境与部署
@@ -233,7 +239,7 @@ RecordTaskManager
 - **设置变更的时序**：`SettingsManager.change_settings()` 里若要在写入后拿到"旧值"，必须在 `update_settings()` **之前**读取 `dst_*`。写入之后 `dst` 已被覆盖，`dst.cookie != src.cookie` 之类的新旧比较恒为 False
 - **服务端写入的元数据要挡住客户端伪造**：`SettingsIn` 是客户端可控的输入模型。像"cookie 上次更新时刻""最近一次登录结果"这类只应由服务端写的字段，不能出现在 `SettingsIn` 所接受的子模型里 —— 做法是让 `SettingsIn.header` 用更窄的 `HeaderOptions`（只含 `user_agent` / `cookie`），同时在 `SettingsOut` 显式声明 `header: HeaderSettings`。若只在 `SettingsIn` 收窄而不覆盖 `SettingsOut`，pydantic 会把子类**静默降级**成父类，字段被丢掉
 - **弹幕 XML 写入前必须按 XML 1.0 字符集过滤**：`danmaku/io.py` 往 lxml 节点填 `uname` / `text` 时，只要含 `U+FFFE`、`U+FFFF` 或半个 emoji 造成的 lone surrogate（如 `'\ud83d'`），就抛 `ValueError: All strings must be XML compatible`，整个弹幕文件写入中断。原因是 lxml 只接受 XML 1.0 `Char` 产生式允许的字符，比 `unicodedata.category(c) != 'Cc'` 严得多（`Cs` / 非字符 `Cn` 都漏网）。现在 `remove_control_characters()` 按码位区间过滤，`record_value_serializer()` 也走它，新增写入字段别绕过这两个入口。真剔除字符时会打一条 WARNING（含码位、字段名、原文片段，同一码位 60 秒限流），日志里搜 `XML-incompatible` 即可反查脏数据来自哪条弹幕/哪个字段。万一写盘仍然失败，`_dumping_loop` 会把异常包成 `DanmakuWriteError`，message 里带原始消息的 `repr`（前端异常弹窗、`format_exception`、日志都能看到，`_handle_message` 的拆分就是为这层包装服务的），这层包装不要去掉
-- **录制重启必须非阻塞地切回事件循环**：`StreamRecorderImpl._emit_event()` 内部是 `_call_coroutine(...).result()`，会阻塞调用线程。落后监控是在采集线程或定时线程里触发重启的，此时若用 `_emit_event()` 发事件，线程卡在等事件循环，而事件循环正卡在 `_do_stop()` 的 `run_in_executor(thread.join)` 上等同一个线程 —— 两边互等、录制永久挂死。正确做法是 `_run_coroutine()` 只提交不等待，用 future 的 done callback 记录异常；`restart()` 持 `_stopped_lock` 执行，与外部 `start()` / `stop()` 串行，并在 `_do_stop` 期间用 `_restarting` 抑制 `stream_recording_completed`（否则 `Recorder` 会把整场录制停掉）。落后触发的重启传 `keep_statistics=True`：`_do_start()` 在重启时用 `resume()` 续接 `Statistics`（保存 `_start_time` 与累计字节数），普通启停才 `reset()`。`StreamStatistics` / `SizedStatistics` 的 `__call__` 不再在订阅时自动复位，新增统计运算符时别把 `reset()` 塞回去，否则重启后 `_run()` 重新订阅时会再次清零，`keep_statistics` 就失效了
+- **录制重启必须非阻塞地切回事件循环**：`StreamRecorderImpl._emit_event()` 内部是 `_call_coroutine(...).result()`，会阻塞调用线程。落后监控是在采集线程或定时线程里触发重启的，此时若用 `_emit_event()` 发事件，线程卡在等事件循环，而事件循环正卡在 `_do_stop()` 的 `run_in_executor(thread.join)` 上等同一个线程 —— 两边互等、录制永久挂死。正确做法是 `_run_coroutine()` 只提交不等待，用 future 的 done callback 记录异常；`restart()` 持 `_stopped_lock` 执行，与外部 `start()` / `stop()` 串行，并在 `_do_stop` 期间用 `_restarting` 抑制 `stream_recording_completed`（否则 `Recorder` 会把整场录制停掉）。落后触发的重启传 `keep_statistics=True`：`_do_start()` 在重启时用 `resume()` 续接 `Statistics`（保存 `_start_time` 与累计字节数），普通启停才 `reset()`。`StreamStatistics` / `SizedStatistics` 的 `__call__` 不再在订阅时自动复位，新增统计运算符时别把 `reset()` 塞回去，否则重启后 `_run()` 重新订阅时会再次清零，`keep_statistics` 就失效了。文件列表同理：`_do_restart()` 期间 `_restarting` 为真，`_reset()` 不清 `_files`，新一场直播由 `Recorder._prepare()` 调 `clear_files()`
 - **换线路要先 `rotate_routes()` 再 `reset()`**：`reset()` 会清空 `_stream_urls`，反过来 `rotate_routes()` 只剩「清空 `_stream_params`、下次重拉 API」这一条路，多一次调用，新列表若仍只有一条就等于没换。`StreamURLResolver` 是**纯环形轮换**，不记失败也不拉黑，`reset()` 故意不清 `_last_host` —— 清了轮换就退化成「每次重启都用第一个」。FLV 的 EOF/`FlvDataError` 在 `StreamParser._before_retry` 里轮换，不经过上面两个异常处理器，新增错误类型时记得在那儿也接一份
 
 ### 前端

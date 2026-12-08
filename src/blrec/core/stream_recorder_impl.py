@@ -295,7 +295,9 @@ class StreamRecorderImpl(
         self._progress_bar.update_bar_info()
 
     def _reset(self) -> None:
-        self._files.clear()
+        # 重启保留本场文件；新一场直播由 Recorder._prepare() 清空
+        if not self._restarting:
+            self._files.clear()
         self._stream_profile = {}
         self._record_start_time = None
         self._completed = False

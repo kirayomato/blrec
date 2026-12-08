@@ -1,7 +1,6 @@
 """按房间汇总输出目录下的录像文件数量、体积与时间分布。"""
 
 import os
-import re
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -9,6 +8,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from loguru import logger
+
+from blrec.utils.string import parse_recording_time
 
 __all__ = (
     'RecordingStats',
@@ -19,17 +20,6 @@ __all__ = (
 
 # 只统计录像本身，弹幕、元数据、封面等附属文件不计入
 _VIDEO_SUFFIX_SET = frozenset(('.flv', '.mp4', '.ts', '.m4s'))
-
-# 文件名里的录制开始时间，优先于文件系统的 mtime 使用。
-# 默认路径模板产出 2026-09-14-164227 形式，模板去掉分隔符时是 20260914164227。
-_TIME_PATTERNS = (
-    re.compile(r'(?<!\d)(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})(?!\d)'),
-    re.compile(r'(?<!\d)(\d{14})(?!\d)'),
-)
-
-_MIN_YEAR = 2009
-_MAX_YEAR = 2100
-
 
 @dataclass
 class MonthlyStats:
@@ -94,32 +84,6 @@ class _Accumulator:
         ]
 
 
-def _parse_recording_time(stem: str) -> Optional[float]:
-    """从文件名解析录制开始时间的时间戳，解析不出时返回 None。"""
-
-    for pattern in _TIME_PATTERNS:
-        for match in pattern.finditer(stem):
-            groups = match.groups()
-            if len(groups) == 1:
-                value = groups[0]
-                groups = (
-                    value[:4],
-                    value[4:6],
-                    value[6:8],
-                    value[8:10],
-                    value[10:12],
-                    value[12:14],
-                )
-            try:
-                year, month, day, hour, minute, second = map(int, groups)
-                if not _MIN_YEAR <= year <= _MAX_YEAR:
-                    continue
-                return datetime(year, month, day, hour, minute, second).timestamp()
-            except ValueError:
-                continue
-    return None
-
-
 def _disk_capacity(path: str) -> Tuple[Optional[int], Optional[int]]:
     """取 path 所在分区的 (总容量, 剩余空间)，取不到时返回 (None, None)。
 
@@ -160,7 +124,7 @@ def aggregate_recording_stats(path: str) -> RecordingStats:
             logger.warning(f'Failed to stat {file_path!r}: {e!r}')
             return
 
-        ts = _parse_recording_time(stem)
+        ts = parse_recording_time(stem)
         if ts is None:
             ts = stat.st_mtime
 

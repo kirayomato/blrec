@@ -119,6 +119,9 @@ class VideoFileDetail:
     path: str
     size: int
     status: VideoFileStatus
+    start_time: Optional[float] = None
+    end_time: Optional[float] = None
+    duration: Optional[float] = None
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)
@@ -126,3 +129,4 @@ class DanmakuFileDetail:
     path: str
     size: int
     status: DanmukuFileStatus
+    danmu_count: Optional[int] = None
