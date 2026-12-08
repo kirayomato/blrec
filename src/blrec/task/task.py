@@ -147,6 +147,7 @@ class RecordTask(LiveEventListener):
             postprocessor_status=self._postprocessor.status,
             postprocessing_path=self._postprocessor.postprocessing_path,
             postprocessing_progress=(self._postprocessor.postprocessing_progress),
+            lag_restart_times=self._recorder.lag_restart_times,
         )
 
     @property

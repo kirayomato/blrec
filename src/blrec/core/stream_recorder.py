@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Tuple
 
 from loguru import logger
 
@@ -131,6 +131,10 @@ class StreamRecorder(
     @property
     def rec_lag(self) -> float:
         return self._impl.rec_lag
+
+    @property
+    def lag_restart_times(self) -> Tuple[float, ...]:
+        return self._impl.lag_restart_times
 
     @property
     def out_dir(self) -> str:

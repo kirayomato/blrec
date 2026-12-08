@@ -1,10 +1,12 @@
 import io
 import logging
+import time
 from abc import ABC, abstractmethod
+from collections import deque
 from concurrent.futures import Future
 from datetime import datetime
 from threading import Thread
-from typing import Any, Iterator, List, Optional, Tuple, Union
+from typing import Any, Deque, Iterator, List, Optional, Tuple, Union
 
 import requests
 import urllib3
@@ -126,6 +128,7 @@ class StreamRecorderImpl(
         self._hls_stream_available_time: Optional[int] = None
         self._restarting: bool = False
         self._keep_statistics: bool = False
+        self._lag_restart_times: Deque[float] = deque(maxlen=10)
 
     @property
     def stream_url(self) -> str:
@@ -178,6 +181,10 @@ class StreamRecorderImpl(
     @property
     def rec_lag(self) -> float:
         return 0.0
+
+    @property
+    def lag_restart_times(self) -> Tuple[float, ...]:
+        return tuple(self._lag_restart_times)
 
     @property
     def out_dir(self) -> str:
@@ -348,6 +355,7 @@ class StreamRecorderImpl(
     def _on_lagging(self, lag: float) -> None:
         # 回调来自采集线程或定时线程，必须非阻塞地切回事件循环：
         # 阻塞等待 _do_stop 的 join 会与当前线程互等。
+        self._lag_restart_times.append(time.time())
         try:
             future = self._run_coroutine(self.restart(keep_statistics=True))
         except Exception as e:

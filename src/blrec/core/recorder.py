@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from datetime import datetime, timedelta
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Tuple
 import os
 
 import humanize
@@ -326,6 +326,10 @@ class Recorder(
             return self._stream_recorder.rec_lag
         else:
             return 0.0
+
+    @property
+    def lag_restart_times(self) -> Tuple[float, ...]:
+        return self._stream_recorder.lag_restart_times
 
     @property
     def danmu_total(self) -> int:

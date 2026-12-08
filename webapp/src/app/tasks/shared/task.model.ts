@@ -99,6 +99,7 @@ export interface TaskStatus {
   readonly postprocessor_status: PostprocessorStatus;
   readonly postprocessing_path: string | null;
   readonly postprocessing_progress: Progress | null;
+  readonly lag_restart_times: number[];
 }
 
 export interface TaskParam {

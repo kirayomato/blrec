@@ -18,6 +18,12 @@ interface ChartDataItem {
 
 const CHART_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 
+const LAG_THRESHOLD_MARK_LINES: any[] = [
+  { name: '预警', yAxis: 10 },
+  { name: '严重', yAxis: 30 },
+  { name: '重启阈值', yAxis: 60 },
+];
+
 @Component({
   selector: 'app-task-recording-detail',
   templateUrl: './task-recording-detail.component.html',
@@ -83,7 +89,14 @@ export class TaskRecordingDetailComponent implements OnChanges {
       );
     if (lagItems.length > 0) {
       this.lagChartData = lagItems;
-      this.updatedLagChartOptions = { series: [{ data: this.lagChartData }] };
+      this.updatedLagChartOptions = {
+        series: [
+          {
+            data: this.lagChartData,
+            markLine: { data: this.lagRestartMarkLines() },
+          },
+        ],
+      };
     }
 
     this.changeDetector.markForCheck();
@@ -253,10 +266,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
             label: {
               formatter: '{b}: {c}',
             },
-            data: [
-              { name: '预警', yAxis: 10 },
-              { name: '严重', yAxis: 30 },
-            ],
+            data: LAG_THRESHOLD_MARK_LINES,
           },
           data: this.lagChartData,
         },
@@ -276,11 +286,26 @@ export class TaskRecordingDetailComponent implements OnChanges {
       series: [
         {
           data: this.lagChartData,
+          markLine: { data: this.lagRestartMarkLines() },
         },
       ],
     };
 
     this.changeDetector.markForCheck();
+  }
+
+  private lagRestartMarkLines(): any[] {
+    const cutoff = Date.now() - CHART_WINDOW_MS;
+    const restarts = (this.taskStatus.lag_restart_times || [])
+      .filter((time) => time * 1000 > cutoff)
+      .map((time) => ({
+        name: '重启',
+        xAxis: new Date(time * 1000).toISOString(),
+        lineStyle: { type: 'dashed' },
+        label: { formatter: '重启' },
+      }));
+
+    return [...LAG_THRESHOLD_MARK_LINES, ...restarts];
   }
 
   private trimChartData(data: ChartDataItem[]): void {

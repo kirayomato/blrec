@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import attr
 
@@ -42,6 +42,7 @@ class TaskStatus:
     postprocessor_status: PostprocessorStatus = PostprocessorStatus.WAITING
     postprocessing_path: Optional[str] = None
     postprocessing_progress: Optional[Progress] = None
+    lag_restart_times: Tuple[float, ...] = ()
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)
