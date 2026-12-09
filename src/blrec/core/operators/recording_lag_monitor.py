@@ -23,6 +23,16 @@ def _format_duration(seconds: float) -> str:
     return f'{seconds // 3600:0>2}:{seconds // 60 % 60:0>2}:{seconds % 60:0>2}'
 
 
+def _format_rate(rate: Optional[float]) -> str:
+    return f'{rate * 8 / 1000 / 1000:.2f} Mbps' if rate is not None else 'N/A'
+
+
+def _format_rate_ratio(rate: Optional[float], media_rate: Optional[float]) -> str:
+    if rate is None or media_rate is None or media_rate <= 0:
+        return 'N/A'
+    return f'{rate / media_rate:.1%} of media'
+
+
 class RecordingLaggingError(Exception):
     """Recording falls behind the live stream while the connection stays alive."""
 
@@ -33,12 +43,16 @@ class RecordingLaggingError(Exception):
         media_duration: float,
         elapsed: float,
         restart=False,
+        rate: Optional[float] = None,
+        media_rate: Optional[float] = None,
     ) -> None:
         msg = (
-            f'Recording lagged behind the live stream by '
-            f'{_format_duration(lag)} '
-            f'(recorded {_format_duration(media_duration)} '
-            f'in {_format_duration(elapsed)}, room {room_id})'
+            f'Recording lagging (room {room_id}): '
+            f'behind {_format_duration(lag)} | '
+            f'media {_format_duration(media_duration)} / '
+            f'wall {_format_duration(elapsed)} | '
+            f'dl {_format_rate(rate)} vs media {_format_rate(media_rate)} '
+            f'({_format_rate_ratio(rate, media_rate)})'
         )
         if restart:
             msg += " Restart Recorder"
@@ -48,6 +62,8 @@ class RecordingLaggingError(Exception):
         self.media_duration = media_duration
         self.elapsed = elapsed
         self.restart = restart
+        self.rate = rate
+        self.media_rate = media_rate
 
 
 class RecordingLagMonitor(AsyncCooperationMixin):
@@ -215,8 +231,12 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         elapsed: float,
         restarting: bool = False,
         cause: Optional[str] = None,
+        rate: Optional[float] = None,
+        media_rate: Optional[float] = None,
     ) -> None:
-        exc = RecordingLaggingError(self._room_id, lag, media, elapsed)
+        exc = RecordingLaggingError(
+            self._room_id, lag, media, elapsed, rate=rate, media_rate=media_rate
+        )
         msg = str(exc)
         if restarting:
             msg += " Restart Recorder"
@@ -237,14 +257,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     ) -> None:
         if abs(lag) < 1:
             return
-        rate_string = (
-            f'{rate * 8 / 1000 / 1000:.2f} Mbps' if rate is not None else 'N/A'
-        )
-        media_rate_string = (
-            f'{media_rate * 8 / 1000 / 1000:.2f} Mbps'
-            if media_rate is not None
-            else 'N/A'
-        )
+        rate_string = _format_rate(rate)
+        media_rate_string = _format_rate(media_rate)
         loglevel = logger.debug
         if abs(lag) > 5:
             loglevel = logger.info
@@ -371,7 +385,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         if logging:
             self._log_progress(lag, media, elapsed, rate, media_rate, cause)
         if notifying or restarting:
-            self._notify(lag, media, elapsed, restarting, cause)
+            self._notify(lag, media, elapsed, restarting, cause, rate, media_rate)
         if restarting:
             reason = ' (rate below media rate)' if restart_by_rate_gap else ''
             logger.warning(
