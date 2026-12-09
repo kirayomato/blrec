@@ -54,7 +54,9 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
         self._prober = flv_ops.Prober()
         self._dl_statistics = core_ops.StreamStatistics()
         self._lag_monitor = core_ops.RecordingLagMonitor(
-            live.room_id, lambda: self._dl_statistics.rate
+            live.room_id,
+            lambda: self._dl_statistics.rate,
+            bytes_provider=lambda: self._dl_statistics.count,
         )
         self._lag_monitor.lagging.subscribe(self._on_lagging)
 
