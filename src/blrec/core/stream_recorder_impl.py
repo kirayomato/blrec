@@ -183,6 +183,10 @@ class StreamRecorderImpl(
         return 0.0
 
     @property
+    def media_rate(self) -> float:
+        return 0.0
+
+    @property
     def lag_restart_times(self) -> Tuple[float, ...]:
         return tuple(self._lag_restart_times)
 

@@ -38,6 +38,7 @@ class TaskStatus:
     real_stream_format: Optional[StreamFormat]
     real_quality_number: Optional[QualityNumber]
     rec_lag: float = 0.0  # seconds behind the live stream
+    media_rate: float = 0.0  # Number of Bytes per second
     recording_path: Optional[str] = None
     postprocessor_status: PostprocessorStatus = PostprocessorStatus.WAITING
     postprocessing_path: Optional[str] = None
@@ -51,6 +52,7 @@ class TaskStatusHistory:
     rec_rate: float  # Number of Bytes per second
     rec_lag: float  # seconds behind the live stream
     dl_rate: float  # Number of Bytes per second
+    media_rate: float = 0.0  # Number of Bytes per second
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)

@@ -328,6 +328,13 @@ class Recorder(
             return 0.0
 
     @property
+    def media_rate(self) -> float:
+        if not self.danmaku_only:
+            return self._stream_recorder.media_rate
+        else:
+            return 0.0
+
+    @property
     def lag_restart_times(self) -> Tuple[float, ...]:
         return self._stream_recorder.lag_restart_times
 

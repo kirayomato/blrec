@@ -91,6 +91,7 @@ export interface TaskStatus {
   readonly rec_total: number;
   readonly rec_rate: number;
   readonly rec_lag: number;
+  readonly media_rate: number;
   readonly danmu_total: number;
   readonly danmu_rate: number;
   readonly real_stream_format: StreamFormat | null;
@@ -297,6 +298,7 @@ export interface TaskStatusHistory {
   readonly rec_rate: number;
   readonly rec_lag: number;
   readonly dl_rate: number;
+  readonly media_rate: number;
 }
 
 export enum VideoFileStatus {

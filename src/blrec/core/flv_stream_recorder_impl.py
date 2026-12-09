@@ -125,6 +125,10 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
         return self._lag_monitor.lag
 
     @property
+    def media_rate(self) -> float:
+        return self._lag_monitor.media_rate
+
+    @property
     def metadata(self) -> Optional[flv_ops.MetaData]:
         try:
             return self._analyser.make_metadata()

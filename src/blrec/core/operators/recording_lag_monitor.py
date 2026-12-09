@@ -109,10 +109,15 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._restart_sample_lag: float = 0.0
         self._rate_gap_since: Optional[float] = None
         self._lag: float = 0.0
+        self._media_rate: float = 0.0
 
     @property
     def lag(self) -> float:
         return self._lag
+
+    @property
+    def media_rate(self) -> float:
+        return self._media_rate
 
     @property
     def lagging(self) -> Observable[float]:
@@ -131,6 +136,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._restart_sample_wall = None
             self._rate_gap_since = None
             self._lag = 0.0
+            self._media_rate = 0.0
 
     def start(self) -> None:
         with self._lock:
@@ -270,6 +276,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             media_rate: Optional[float] = None
             if media_span > 0 and self._bytes_provider is not None:
                 media_rate = (self._bytes_provider() - self._bytes_base) / media_span
+                self._media_rate = media_rate
 
             rate_near_media = (
                 rate is not None

@@ -41,6 +41,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
   updatedLagChartOptions: EChartsOption = {};
 
   private chartData: ChartDataItem[] = [];
+  private mediaRateChartData: ChartDataItem[] = [];
   private lagChartData: ChartDataItem[] = [];
 
   constructor(private changeDetector: ChangeDetectorRef) {
@@ -72,9 +73,25 @@ export class TaskRecordingDetailComponent implements OnChanges {
           value: [new Date(h.timestamp * 1000).toISOString(), h.rec_rate],
         })
       );
+    const mediaRateItems = history
+      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
+      .map(
+        (h): ChartDataItem => ({
+          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+            hour12: false,
+          }),
+          value: [new Date(h.timestamp * 1000).toISOString(), h.media_rate],
+        })
+      );
     if (items.length > 0) {
       this.chartData = items;
-      this.updatedChartOptions = { series: [{ data: this.chartData }] };
+      this.mediaRateChartData = mediaRateItems;
+      this.updatedChartOptions = {
+        series: [
+          { data: this.chartData },
+          { data: this.mediaRateChartData },
+        ],
+      };
     }
 
     const lagItems = history
@@ -107,28 +124,41 @@ export class TaskRecordingDetailComponent implements OnChanges {
 
     for (let i = 60 - 1; i >= 0; i--) {
       const date = new Date(timestamp - i * 1000);
-      this.chartData.push({
+      const item: ChartDataItem = {
         name: date.toLocaleString('zh-CN', { hour12: false }),
         value: [date.toISOString(), 0],
-      });
+      };
+      this.chartData.push(item);
+      this.mediaRateChartData.push({ ...item });
     }
 
     this.initialChartOptions = {
       title: {
         // text: '录制速度',
       },
+      legend: {
+        data: ['录制速度', '媒体码率'],
+      },
       tooltip: {
         trigger: 'axis',
         formatter: (params: any) => {
-          const param = params[0] as ChartDataItem;
+          const items = params as ChartDataItem[];
+          const lines = items
+            .map(
+              (param) =>
+                `<div>${(param as any).seriesName}: ${toByteRateString(
+                  param.value[1]
+                )}</div>`
+            )
+            .join('');
           return `
             <div>
               <div>
-                ${new Date(param.name).toLocaleTimeString('zh-CN', {
+                ${new Date(items[0].name).toLocaleTimeString('zh-CN', {
                   hour12: false,
                 })}
               </div>
-              <div>${toByteRateString(param.value[1])}</div>
+              ${lines}
             </div>
           `;
         },
@@ -172,6 +202,17 @@ export class TaskRecordingDetailComponent implements OnChanges {
           },
           data: this.chartData,
         },
+        {
+          name: '媒体码率',
+          type: 'line',
+          showSymbol: false,
+          smooth: true,
+          lineStyle: {
+            width: 1,
+            type: 'dashed',
+          },
+          data: this.mediaRateChartData,
+        },
       ],
     };
   }
@@ -182,12 +223,20 @@ export class TaskRecordingDetailComponent implements OnChanges {
       name: date.toLocaleString('zh-CN', { hour12: false }),
       value: [date.toISOString(), this.taskStatus.rec_rate],
     });
+    this.mediaRateChartData.push({
+      name: date.toLocaleString('zh-CN', { hour12: false }),
+      value: [date.toISOString(), this.taskStatus.media_rate],
+    });
     this.trimChartData(this.chartData);
+    this.trimChartData(this.mediaRateChartData);
 
     this.updatedChartOptions = {
       series: [
         {
           data: this.chartData,
+        },
+        {
+          data: this.mediaRateChartData,
         },
       ],
     };
