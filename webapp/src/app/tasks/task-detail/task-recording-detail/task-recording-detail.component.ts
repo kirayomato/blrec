@@ -207,9 +207,9 @@ export class TaskRecordingDetailComponent implements OnChanges {
           type: 'line',
           showSymbol: false,
           smooth: true,
+          color: '#fa8c16',
           lineStyle: {
-            width: 1,
-            type: 'dashed',
+            width: 2,
           },
           data: this.mediaRateChartData,
         },

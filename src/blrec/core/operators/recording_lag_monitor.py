@@ -76,12 +76,13 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         tick_interval: float = 5.0,
         rate_gap_ratio: float = 0.8,
         rate_gap_duration: float = 60.0,
+        media_rate_window: float = 10.0,
     ) -> None:
         super().__init__()
         self._room_id = room_id
         self._rate_provider = rate_provider
         self._bytes_provider = bytes_provider
-        self._bytes_base: int = 0
+        self._media_rate_window = media_rate_window
         self._lag_threshold = lag_threshold
         self._interval = interval
         self._repeat_interval = repeat_interval
@@ -110,6 +111,9 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._rate_gap_since: Optional[float] = None
         self._lag: float = 0.0
         self._media_rate: float = 0.0
+        self._window_start_wall: Optional[float] = None
+        self._window_bytes_base: int = 0
+        self._window_media_base: float = 0.0
 
     @property
     def lag(self) -> float:
@@ -129,7 +133,9 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._media_base = 0.0
             self._media_offset = 0.0
             self._duration_base = 0.0
-            self._bytes_base = 0
+            self._window_start_wall = None
+            self._window_bytes_base = 0
+            self._window_media_base = 0.0
             self._last_ts = None
             self._last_log_wall = None
             self._last_notify_wall = None
@@ -264,29 +270,37 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             if self._start_wall is None:
                 self._start_wall = now
                 self._media_base = media
-                self._bytes_base = (
-                    self._bytes_provider() if self._bytes_provider is not None else 0
-                )
             elapsed = now - self._start_wall
             media_span = media - self._media_base
             self._lag = max(elapsed - media_span, 0.0)
             lag = self._lag
 
             rate = self._rate_provider() if self._rate_provider is not None else None
-            media_rate: Optional[float] = None
-            if media_span > 0 and self._bytes_provider is not None:
-                media_rate = (self._bytes_provider() - self._bytes_base) / media_span
-                self._media_rate = media_rate
+            bytes_total = (
+                self._bytes_provider() if self._bytes_provider is not None else 0
+            )
+            if self._window_start_wall is None:
+                self._window_start_wall = now
+                self._window_bytes_base = bytes_total
+                self._window_media_base = media
+            elif now - self._window_start_wall >= self._media_rate_window:
+                window_media = media - self._window_media_base
+                if window_media > 0:
+                    self._media_rate = (
+                        bytes_total - self._window_bytes_base
+                    ) / window_media
+                self._window_start_wall = now
+                self._window_bytes_base = bytes_total
+                self._window_media_base = media
+            media_rate = self._media_rate
 
             rate_near_media = (
                 rate is not None
-                and media_rate is not None
                 and media_rate > 0
                 and rate > _NOTIFY_RATE_RATIO * media_rate
             )
             rate_gap = (
                 rate is not None
-                and media_rate is not None
                 and media_rate > 0
                 and rate < self._rate_gap_ratio * media_rate
             )
