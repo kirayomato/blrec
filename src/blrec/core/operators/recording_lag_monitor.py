@@ -92,7 +92,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         tick_interval: float = 5.0,
         rate_gap_ratio: float = 0.8,
         rate_gap_duration: float = 60.0,
-        media_rate_window: float = 10.0,
+        media_rate_window: float = 60.0,
     ) -> None:
         super().__init__()
         self._room_id = room_id
@@ -235,7 +235,13 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         media_rate: Optional[float] = None,
     ) -> None:
         exc = RecordingLaggingError(
-            self._room_id, lag, media, elapsed, rate=rate, media_rate=media_rate
+            self._room_id,
+            lag,
+            media,
+            elapsed,
+            restart=restarting,
+            rate=rate,
+            media_rate=media_rate,
         )
         msg = str(exc)
         if restarting:
@@ -255,16 +261,16 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         media_rate: Optional[float],
         cause: Optional[str],
     ) -> None:
-        if abs(lag) < 1:
+        if abs(lag) < 5:
             return
         rate_string = _format_rate(rate)
         media_rate_string = _format_rate(media_rate)
         loglevel = logger.debug
-        if abs(lag) > 5:
-            loglevel = logger.info
         if abs(lag) > 10:
-            loglevel = logger.warning
+            loglevel = logger.info
         if abs(lag) > 30:
+            loglevel = logger.warning
+        if abs(lag) > 60:
             loglevel = logger.error
 
         loglevel(
@@ -353,11 +359,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             restart_eligible = self._last_restart_wall is None or (
                 now - self._last_restart_wall >= self._repeat_interval
             )
-            if (
-                rate_gap_sustained
-                and lag >= self._lag_threshold
-                and restart_eligible
-            ):
+            if rate_gap_sustained and lag >= self._lag_threshold and restart_eligible:
                 self._last_restart_wall = now
                 restarting = True
                 restart_by_rate_gap = True
