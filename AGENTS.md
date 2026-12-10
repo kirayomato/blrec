@@ -168,6 +168,8 @@ RecordTaskManager
 | `recordings.py` | `/api/v1/recordings` |
 | `websockets.py` | 无前缀，`/ws/v1/events`、`/ws/v1/exceptions` |
 
+`application.py` 的 `/restart` 是应用层软重启（`exit()` + `launch()`，模块仍在 `sys.modules`，源码改动不生效）；`/reload` 才是重载代码：通过后台任务在响应返回后用 `os.execvpe` 按当前命令行重启进程，重启前剔除 `--open` 以免重复打开浏览器。命令行与环境变量原样复用，因此启动时由 CLI 写入的 `BLREC_*` 覆盖项在重启后依然生效。
+
 ### 前端结构（`webapp/src/app/`）
 
 顶层模块：

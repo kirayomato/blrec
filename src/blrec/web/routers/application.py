@@ -2,7 +2,7 @@ import signal
 from typing import Any, Dict
 
 import attr
-from fastapi import APIRouter, status
+from fastapi import APIRouter, BackgroundTasks, status
 
 from ..schemas import ResponseMessage
 from ...application import Application
@@ -26,6 +26,12 @@ async def get_app_info() -> Dict[str, Any]:
 async def restart_app() -> ResponseMessage:
     await app.restart()
     return ResponseMessage(message='Application has been restarted')
+
+
+@router.post('/reload', response_model=ResponseMessage)
+async def reload_app(background_tasks: BackgroundTasks) -> ResponseMessage:
+    background_tasks.add_task(app.reload_code)
+    return ResponseMessage(message='Application is reloading code')
 
 
 @router.post('/exit', status_code=status.HTTP_204_NO_CONTENT)

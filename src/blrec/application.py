@@ -147,6 +147,14 @@ class Application:
         await self.launch()
         logger.info('Restarted Application')
 
+    async def reload_code(self) -> None:
+        logger.info('Reloading Application code...')
+        await self.exit()
+        cmdline = psutil.Process(os.getpid()).cmdline()
+        cmdline = [arg for arg in cmdline if arg != '--open']
+        logger.info(f'Restarting process: {" ".join(cmdline)}')
+        os.execvpe(cmdline[0], cmdline, dict(os.environ))
+
     def has_task(self, room_id: int) -> bool:
         return self._task_manager.has_task(room_id)
 
