@@ -29,7 +29,7 @@ from ..path import (
     record_metadata_path,
 )
 from ..utils.mixins import AsyncCooperationMixin, AsyncStoppableMixin, SupportDebugMixin
-from .ffmpeg_limits import ffmpeg_slot
+from .ffmpeg_limits import FFMPEG_MAX_CONCURRENCY, ffmpeg_slot
 from .ffmpeg_metadata import make_metadata_file
 from .helpers import (
     discard_file,
@@ -77,7 +77,7 @@ class Postprocessor(
     AsyncCooperationMixin,
     SupportDebugMixin,
 ):
-    _worker_semaphore: Final = asyncio.Semaphore(value=1)
+    _worker_semaphore: Final = asyncio.Semaphore(value=FFMPEG_MAX_CONCURRENCY)
 
     def __init__(
         self,

@@ -309,7 +309,7 @@ class DanmakuClient(EventEmitter[DanmakuListener], AsyncStoppableMixin):
         self._logger.debug(f'Connecting WebSocket... {url}')
         try:
             self._ws = await self.session.ws_connect(
-                url, timeout=5, headers=self.headers
+                url, timeout=aiohttp.ClientWSTimeout(ws_close=1), headers=self.headers
             )
         except Exception as exc:
             self._logger.debug(f'Failed to connect WebSocket: {repr(exc)}')

@@ -66,10 +66,9 @@ class RecordTaskManager:
 
     async def destroy_all_tasks(self) -> None:
         logger.debug('Destroying all tasks...')
-        for task in self._tasks.values():
-            if not task.ready:
-                continue
-            await task.destroy()
+        await asyncio.gather(
+            *(task.destroy() for task in self._tasks.values() if task.ready)
+        )
         self._tasks.clear()
         malloc_trim(0)
         logger.debug('Successfully destroyed all task')
@@ -174,10 +173,13 @@ class RecordTaskManager:
 
     async def stop_all_tasks(self, force: bool = False) -> None:
         logger.debug('Stopping all tasks...')
-        for room_id, task in self._tasks.items():
-            if not task.ready:
-                continue
-            await self.stop_task(room_id, force=force)
+        await asyncio.gather(
+            *(
+                self.stop_task(room_id, force=force)
+                for room_id, task in self._tasks.items()
+                if task.ready
+            )
+        )
         logger.debug('Stopped all tasks')
 
     async def enable_task_monitor(self, room_id: int) -> None:
