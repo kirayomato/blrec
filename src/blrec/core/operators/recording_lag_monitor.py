@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from typing import Callable, Optional
 
 from loguru import logger
@@ -127,9 +128,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._rate_gap_since: Optional[float] = None
         self._lag: float = 0.0
         self._media_rate: float = 0.0
-        self._window_start_wall: Optional[float] = None
-        self._window_bytes_base: int = 0
-        self._window_media_base: float = 0.0
+        self._rate_samples: deque[tuple[float, int, float]] = deque()
 
     @property
     def lag(self) -> float:
@@ -149,9 +148,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._media_base = 0.0
             self._media_offset = 0.0
             self._duration_base = 0.0
-            self._window_start_wall = None
-            self._window_bytes_base = 0
-            self._window_media_base = 0.0
+            self._rate_samples.clear()
             self._last_ts = None
             self._last_log_wall = None
             self._last_notify_wall = None
@@ -299,19 +296,19 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             bytes_total = (
                 self._bytes_provider() if self._bytes_provider is not None else 0
             )
-            if self._window_start_wall is None:
-                self._window_start_wall = now
-                self._window_bytes_base = bytes_total
-                self._window_media_base = media
-            elif now - self._window_start_wall >= self._media_rate_window:
-                window_media = media - self._window_media_base
-                if window_media > 0:
-                    self._media_rate = (
-                        bytes_total - self._window_bytes_base
-                    ) / window_media
-                self._window_start_wall = now
-                self._window_bytes_base = bytes_total
-                self._window_media_base = media
+            # 滑动窗口：以窗口内最早的样本为基准，每次更新都重算，
+            # 使 media_rate 随时间持续变化而非每窗跳变一次
+            self._rate_samples.append((now, bytes_total, media))
+            cutoff = now - self._media_rate_window
+            while len(self._rate_samples) > 1 and self._rate_samples[1][0] <= cutoff:
+                self._rate_samples.popleft()
+            _, window_bytes_base, window_media_base = self._rate_samples[0]
+            window_media = media - window_media_base
+            self._media_rate = (
+                (bytes_total - window_bytes_base) / window_media
+                if window_media > 0
+                else 0.0
+            )
             media_rate = self._media_rate
 
             rate_near_media = (
