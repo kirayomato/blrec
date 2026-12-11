@@ -299,16 +299,21 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             # 滑动窗口：以窗口内最早的样本为基准，每次更新都重算，
             # 使 media_rate 随时间持续变化而非每窗跳变一次
             self._rate_samples.append((now, bytes_total, media))
-            cutoff = now - self._media_rate_window
-            while len(self._rate_samples) > 1 and self._rate_samples[1][0] <= cutoff:
-                self._rate_samples.popleft()
-            _, window_bytes_base, window_media_base = self._rate_samples[0]
-            window_media = media - window_media_base
-            self._media_rate = (
-                (bytes_total - window_bytes_base) / window_media
-                if window_media > 0
-                else 0.0
-            )
+            if now > self._media_rate_window:
+                cutoff = now - self._media_rate_window
+                while (
+                    len(self._rate_samples) > 1 and self._rate_samples[1][0] <= cutoff
+                ):
+                    self._rate_samples.popleft()
+                _, window_bytes_base, window_media_base = self._rate_samples[0]
+                window_media = media - window_media_base
+                self._media_rate = (
+                    (bytes_total - window_bytes_base) / window_media
+                    if window_media > 0
+                    else 0.0
+                )
+            else:
+                self._media_rate = 0
             media_rate = self._media_rate
 
             rate_near_media = (
