@@ -125,7 +125,7 @@ npm test         # 单元测试
 **基础设施**
 - `logging/` - loguru 配置。`configure_logging.py`、`context.py`（`async_task_with_logger_context`，给异步任务绑定 room_id 日志上下文）
 - `path/` - 路径拼装（`cover_path` / `danmaku_path` / `playlist_path` 等）
-- `update/` - 查询 PyPI 最新版本
+- `update/` - 查询 PyPI 最新版本；`helpers.py` 另有 `find_repo_dir()`（从包目录向上找含 `.git` 的仓库根）、`git_pull()`（在仓库根跑 `git pull --ff-only`，stdout 与 stderr 合并返回）与 `git_head_commit()`（`git rev-parse HEAD`），供 `/api/v1/update/git` 使用
 - `utils/` - 通用工具。`ffprobe.py`、`libc.py`（`malloc_trim`，任务销毁后归还内存）、`io.py`、`hash.py`、`string.py`、`url.py`、`patterns.py`、`mixins.py`、`operators/`（子包）
 
 ### 组件关系
@@ -169,6 +169,8 @@ RecordTaskManager
 | `websockets.py` | 无前缀，`/ws/v1/events`、`/ws/v1/exceptions` |
 
 `application.py` 的 `/restart` 是应用层软重启（`exit()` + `launch()`，模块仍在 `sys.modules`，源码改动不生效）；`/reload` 才是重载代码：通过后台任务在响应返回后用 `os.execvpe` 按当前命令行重启进程，重启前剔除 `--open` 以免重复打开浏览器。命令行与环境变量原样复用，因此启动时由 CLI 写入的 `BLREC_*` 覆盖项在重启后依然生效。`/reload_when_idle` 把重载排成 `Application._idle_reload_task`，每 5s 用 `Application.is_idle()` 检查一次，直到没有任何任务处于 `recording` / `remuxing` / `injecting` 才真正调用 `reload_code()`；空任务列表或任务都在 `waiting` 时立即生效，排队期间新开播会继续等。响应为 202，重复调用不会叠加排队。
+
+`update.py` 的 `/git` 在仓库根（`find_repo_dir()` 从包目录向上找 `.git`）跑 `git pull --ff-only`：只接受 fast-forward，本地有分叉/未提交冲突时 git 直接报错、工作区不变。找不到仓库返回 404，`git pull` 退出码非 0 返回 500 并原样带回输出且不重载；成功时用 pull 前后的 `git rev-parse HEAD` 判断有无更新，HEAD 没变返回 200 且不排重载，HEAD 变了返回 202 并接着调 `reload_code_when_idle()`（`data.reload_queued` 表示是否新排上队，`data.updated` 表示 HEAD 是否变化）。因此拉取到新代码后仍要等当前录制结束才重启进程。
 
 ### 前端结构（`webapp/src/app/`）
 
