@@ -46,9 +46,11 @@ class RecordingLaggingError(Exception):
         restart=False,
         rate: Optional[float] = None,
         media_rate: Optional[float] = None,
+        user_name: Optional[str] = None,
     ) -> None:
+        who = f'room {room_id}, {user_name}' if user_name else f'room {room_id}'
         msg = (
-            f'Recording lagging (room {room_id}): '
+            f'Recording lagging ({who}): '
             f'behind {_format_duration(lag)} | '
             f'media {_format_duration(media_duration)} / '
             f'wall {_format_duration(elapsed)} | '
@@ -65,6 +67,7 @@ class RecordingLaggingError(Exception):
         self.restart = restart
         self.rate = rate
         self.media_rate = media_rate
+        self.user_name = user_name
 
 
 class RecordingLagMonitor(AsyncCooperationMixin):
@@ -84,6 +87,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         room_id: int,
         rate_provider: Optional[Callable[[], float]] = None,
         *,
+        user_name_provider: Optional[Callable[[], str]] = None,
         bytes_provider: Optional[Callable[[], int]] = None,
         lag_threshold: float = 60.0,
         interval: float = 60.0,
@@ -98,6 +102,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         super().__init__()
         self._room_id = room_id
         self._rate_provider = rate_provider
+        self._user_name_provider = user_name_provider
         self._bytes_provider = bytes_provider
         self._media_rate_window = media_rate_window
         self._lag_threshold = lag_threshold
@@ -239,6 +244,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             restart=restarting,
             rate=rate,
             media_rate=media_rate,
+            user_name=self._user_name(),
         )
         msg = str(exc)
         if restarting:
@@ -277,6 +283,11 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             f'elapsed {_format_duration(elapsed)}, '
             f'behind {_format_duration(lag)}' + (f', {cause}' if cause else '')
         )
+
+    def _user_name(self) -> Optional[str]:
+        if self._user_name_provider is None:
+            return None
+        return self._user_name_provider() or None
 
     def _cause(self, lag: float) -> Optional[str]:
         return 'timeline behind' if lag >= self._lag_threshold else None

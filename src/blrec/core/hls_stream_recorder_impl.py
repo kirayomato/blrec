@@ -79,6 +79,7 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
         self._lag_monitor = core_ops.RecordingLagMonitor(
             live.room_id,
             lambda: self._dl_statistics.rate,
+            user_name_provider=lambda: live.user_info.name,
             bytes_provider=lambda: self._dl_statistics.count,
         )
         self._lag_monitor.attach(
