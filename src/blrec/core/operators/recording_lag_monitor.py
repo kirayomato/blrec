@@ -98,6 +98,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         rate_gap_ratio: float = 0.8,
         rate_gap_duration: float = 60.0,
         media_rate_window: float = 60.0,
+        media_rate_min_span: float = 10.0,
+        rate_sample_interval: float = 1.0,
     ) -> None:
         super().__init__()
         self._room_id = room_id
@@ -105,6 +107,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._user_name_provider = user_name_provider
         self._bytes_provider = bytes_provider
         self._media_rate_window = media_rate_window
+        self._media_rate_min_span = media_rate_min_span
+        self._rate_sample_interval = rate_sample_interval
         self._lag_threshold = lag_threshold
         self._interval = interval
         self._repeat_interval = repeat_interval
@@ -134,6 +138,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._lag: float = 0.0
         self._media_rate: float = 0.0
         self._rate_samples: deque[tuple[float, int, float]] = deque()
+        self._last_sample_wall: Optional[float] = None
 
     @property
     def lag(self) -> float:
@@ -154,6 +159,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._media_offset = 0.0
             self._duration_base = 0.0
             self._rate_samples.clear()
+            self._last_sample_wall = None
             self._last_ts = None
             self._last_log_wall = None
             self._last_notify_wall = None
@@ -289,6 +295,42 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             return None
         return self._user_name_provider() or None
 
+    def _update_media_rate(self, now: float, bytes_total: int, media: float) -> None:
+        """按滑动窗口重算媒体码率（字节 / 媒体时间）。
+
+        采样按 rate_sample_interval 节流：FLV 每个 tag 都会触发 _update，
+        逐次入队只会让样本数量膨胀而不会提高精度。每次更新都以窗口内
+        最早的样本为基准重算，使码率随时间连续变化而非每窗跳变一次。
+        窗口内推进的媒体时间不足 media_rate_min_span 时分母过小，比值
+        没有意义，按未知（0）处理，避免码率尖峰把通知抑制掉。
+        """
+        if (
+            self._last_sample_wall is None
+            or now - self._last_sample_wall >= self._rate_sample_interval
+        ):
+            self._last_sample_wall = now
+            self._rate_samples.append((now, bytes_total, media))
+            cutoff = now - self._media_rate_window
+            while len(self._rate_samples) > 1 and self._rate_samples[1][0] <= cutoff:
+                self._rate_samples.popleft()
+
+        _, window_bytes_base, window_media_base = self._rate_samples[0]
+        window_bytes = bytes_total - window_bytes_base
+        window_media = media - window_media_base
+        if window_bytes < 0 or window_media < 0:
+            # 统计被重置而本对象没有，重新开始积累，避免算出负码率
+            self._rate_samples.clear()
+            self._rate_samples.append((now, bytes_total, media))
+            self._last_sample_wall = now
+            self._media_rate = 0.0
+            return
+
+        self._media_rate = (
+            window_bytes / window_media
+            if window_media >= self._media_rate_min_span
+            else 0.0
+        )
+
     def _cause(self, lag: float) -> Optional[str]:
         return 'timeline behind' if lag >= self._lag_threshold else None
 
@@ -307,24 +349,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             bytes_total = (
                 self._bytes_provider() if self._bytes_provider is not None else 0
             )
-            # 滑动窗口：以窗口内最早的样本为基准，每次更新都重算，
-            # 使 media_rate 随时间持续变化而非每窗跳变一次
-            self._rate_samples.append((now, bytes_total, media))
-            if now > self._media_rate_window:
-                cutoff = now - self._media_rate_window
-                while (
-                    len(self._rate_samples) > 1 and self._rate_samples[1][0] <= cutoff
-                ):
-                    self._rate_samples.popleft()
-                _, window_bytes_base, window_media_base = self._rate_samples[0]
-                window_media = media - window_media_base
-                self._media_rate = (
-                    (bytes_total - window_bytes_base) / window_media
-                    if window_media > 0
-                    else 0.0
-                )
-            else:
-                self._media_rate = 0
+            self._update_media_rate(now, bytes_total, media)
             media_rate = self._media_rate
 
             rate_near_media = (
