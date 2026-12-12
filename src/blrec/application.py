@@ -28,12 +28,15 @@ from .setting.typing import KeySetOfSettings
 from .task import (
     DanmakuFileDetail,
     RecordTaskManager,
+    RunningStatus,
     TaskData,
     TaskParam,
     TaskStatusHistory,
     VideoFileDetail,
 )
 from .webhook import WebHookEmitter
+
+_IDLE_RELOAD_CHECK_INTERVAL = 5.0
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)
@@ -60,6 +63,7 @@ class Application:
         self._out_dir = settings.output.out_dir
         self._settings_manager = SettingsManager(self, settings)
         self._task_manager = RecordTaskManager(self._settings_manager)
+        self._idle_reload_task: Optional[asyncio.Task] = None
         self._stop = False
 
     @property
@@ -154,6 +158,37 @@ class Application:
         cmdline = [arg for arg in cmdline if arg != '--open']
         logger.info(f'Restarting process: {" ".join(cmdline)}')
         os.execvpe(cmdline[0], cmdline, dict(os.environ))
+
+    def is_idle(self) -> bool:
+        """没有任何任务在录制或后处理"""
+        for data in self._task_manager.get_all_task_data():
+            if data.task_status.running_status in (
+                RunningStatus.RECORDING,
+                RunningStatus.REMUXING,
+                RunningStatus.INJECTING,
+            ):
+                return False
+        return True
+
+    def reload_code_when_idle(self) -> bool:
+        """排一个待执行的重载，空闲时生效。已在排队中则返回 False"""
+        if self._idle_reload_task is not None and not self._idle_reload_task.done():
+            return False
+        task = asyncio.create_task(self._reload_code_when_idle())
+        self._idle_reload_task = task
+        task.add_done_callback(exception_callback)
+
+        def callback(future: asyncio.Future) -> None:  # type: ignore
+            self._idle_reload_task = None
+
+        task.add_done_callback(callback)
+        return True
+
+    async def _reload_code_when_idle(self) -> None:
+        logger.info('Waiting for no recording tasks to reload code...')
+        while not self.is_idle():
+            await asyncio.sleep(_IDLE_RELOAD_CHECK_INTERVAL)
+        await self.reload_code()
 
     def has_task(self, room_id: int) -> bool:
         return self._task_manager.has_task(room_id)

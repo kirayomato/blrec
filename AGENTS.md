@@ -168,7 +168,7 @@ RecordTaskManager
 | `recordings.py` | `/api/v1/recordings` |
 | `websockets.py` | 无前缀，`/ws/v1/events`、`/ws/v1/exceptions` |
 
-`application.py` 的 `/restart` 是应用层软重启（`exit()` + `launch()`，模块仍在 `sys.modules`，源码改动不生效）；`/reload` 才是重载代码：通过后台任务在响应返回后用 `os.execvpe` 按当前命令行重启进程，重启前剔除 `--open` 以免重复打开浏览器。命令行与环境变量原样复用，因此启动时由 CLI 写入的 `BLREC_*` 覆盖项在重启后依然生效。
+`application.py` 的 `/restart` 是应用层软重启（`exit()` + `launch()`，模块仍在 `sys.modules`，源码改动不生效）；`/reload` 才是重载代码：通过后台任务在响应返回后用 `os.execvpe` 按当前命令行重启进程，重启前剔除 `--open` 以免重复打开浏览器。命令行与环境变量原样复用，因此启动时由 CLI 写入的 `BLREC_*` 覆盖项在重启后依然生效。`/reload_when_idle` 把重载排成 `Application._idle_reload_task`，每 5s 用 `Application.is_idle()` 检查一次，直到没有任何任务处于 `recording` / `remuxing` / `injecting` 才真正调用 `reload_code()`；空任务列表或任务都在 `waiting` 时立即生效，排队期间新开播会继续等。响应为 202，重复调用不会叠加排队。
 
 ### 前端结构（`webapp/src/app/`）
 

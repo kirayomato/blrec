@@ -34,6 +34,19 @@ async def reload_app(background_tasks: BackgroundTasks) -> ResponseMessage:
     return ResponseMessage(message='Application is reloading code')
 
 
+@router.post(
+    '/reload_when_idle',
+    response_model=ResponseMessage,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def reload_app_when_idle() -> ResponseMessage:
+    if app.reload_code_when_idle():
+        return ResponseMessage(
+            message='Application will reload code when there are no recording tasks'
+        )
+    return ResponseMessage(message='Application is already waiting to reload code')
+
+
 @router.post('/exit', status_code=status.HTTP_204_NO_CONTENT)
 async def exit_app() -> None:
     signal.raise_signal(signal.SIGINT)
