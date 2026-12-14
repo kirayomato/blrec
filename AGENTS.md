@@ -110,7 +110,7 @@ npm test         # 单元测试
 **应用与配置**
 - `task/` - 任务管理。`task_manager.py`（`RecordTaskManager`）、`task.py`（`RecordTask`，每个 room_id 一个）
 - `setting/` - 配置模型与读写。`models.py`（pydantic 模型）、`setting_manager.py`（`change_settings` + `apply_*_settings` + TOML 落盘）
-- `application.py` - 应用总控（`Application`），持有 settings_manager / task_manager / space_monitor / space_reclaimer / notifiers / webhooks
+- `application.py` - 应用总控（`Application`），持有 settings_manager / task_manager / space_monitor / space_reclaimer / notifiers / webhooks；`info` 属性汇总 `AppInfo`（含 `version` 与 `git_version` / `git_branch` / `git_title`）供「关于」页使用，git 信息在 `Application` 构造时取一次
 - `cli/` - CLI 入口，用 **typer**（非 click）。所有参数最终转成 `BLREC_*` 环境变量供应用读取
 
 **磁盘与清理**
@@ -126,7 +126,7 @@ npm test         # 单元测试
 - `logging/` - loguru 配置。`configure_logging.py`、`context.py`（`async_task_with_logger_context`，给异步任务绑定 room_id 日志上下文）
 - `path/` - 路径拼装（`cover_path` / `danmaku_path` / `playlist_path` 等）
 - `update/` - 查询 PyPI 最新版本；`helpers.py` 另有 `find_repo_dir()`（从包目录向上找含 `.git` 的仓库根）、`git_pull()`（在仓库根跑 `git pull --ff-only`，stdout 与 stderr 合并返回）与 `git_head_commit()`（`git rev-parse HEAD`），供 `/api/v1/update/git` 使用
-- `utils/` - 通用工具。`ffprobe.py`、`libc.py`（`malloc_trim`，任务销毁后归还内存）、`io.py`、`hash.py`、`string.py`、`url.py`、`patterns.py`、`mixins.py`、`operators/`（子包）
+- `utils/` - 通用工具。`ffprobe.py`、`libc.py`（`malloc_trim`，任务销毁后归还内存）、`io.py`、`hash.py`、`string.py`、`url.py`、`patterns.py`、`mixins.py`、`operators/`（子包）、`git.py`（`get_git_info` 返回 `GitInfo`：`describe` 版本、当前分支、HEAD 提交标题；从包目录向上找 `.git`，非 git 安装全为 `None`）
 
 ### 组件关系
 

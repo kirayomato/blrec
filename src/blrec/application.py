@@ -34,6 +34,7 @@ from .task import (
     TaskStatusHistory,
     VideoFileDetail,
 )
+from .utils.git import GitInfo, get_git_info
 from .webhook import WebHookEmitter
 
 _IDLE_RELOAD_CHECK_INTERVAL = 5.0
@@ -43,6 +44,9 @@ _IDLE_RELOAD_CHECK_INTERVAL = 5.0
 class AppInfo:
     name: str
     version: str
+    git_version: Optional[str]
+    git_branch: Optional[str]
+    git_title: Optional[str]
     pid: int
     ppid: int
     create_time: float
@@ -64,6 +68,7 @@ class Application:
         self._settings_manager = SettingsManager(self, settings)
         self._task_manager = RecordTaskManager(self._settings_manager)
         self._idle_reload_task: Optional[asyncio.Task] = None
+        self._git_info: GitInfo = get_git_info()
         self._stop = False
 
     @property
@@ -77,6 +82,9 @@ class Application:
             return AppInfo(
                 name=__prog__,
                 version=__version__,
+                git_version=self._git_info.version,
+                git_branch=self._git_info.branch,
+                git_title=self._git_info.title,
                 pid=p.pid,
                 ppid=p.ppid(),
                 create_time=p.create_time(),

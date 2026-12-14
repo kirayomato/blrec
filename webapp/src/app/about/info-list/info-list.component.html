@@ -3,6 +3,18 @@
     <span class="label">当前版本</span
     ><span class="desc">{{ appInfo.version }}</span>
   </li>
+  <li class="info-item" *ngIf="appInfo.git_version">
+    <span class="label">Git 版本</span
+    ><span class="desc">{{ appInfo.git_version }}</span>
+  </li>
+  <li class="info-item" *ngIf="appInfo.git_branch">
+    <span class="label">Git 分支</span
+    ><span class="desc">{{ appInfo.git_branch }}</span>
+  </li>
+  <li class="info-item" *ngIf="appInfo.git_title">
+    <span class="label">Git 提交信息</span
+    ><span class="desc">{{ appInfo.git_title }}</span>
+  </li>
   <li class="info-item">
     <span class="label">最新版本</span
     ><span class="desc">{{ latestVesion$ | async }}</span>
