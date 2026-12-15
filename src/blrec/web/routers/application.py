@@ -41,6 +41,10 @@ async def reload_app(background_tasks: BackgroundTasks) -> ResponseMessage:
 )
 async def reload_app_when_idle() -> ResponseMessage:
     if app.reload_code_when_idle():
+        if app.is_idle():
+            return ResponseMessage(
+                message='Recorder is idle, application is reloading code'
+            )
         return ResponseMessage(
             message='Application will reload code when there are no recording tasks'
         )

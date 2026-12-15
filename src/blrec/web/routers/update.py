@@ -82,13 +82,15 @@ async def pull_git_repository() -> JSONResponse:
         )
 
     queued = app.reload_code_when_idle()
-    if queued:
+    if not queued:
+        message = 'Application has been updated, already waiting to reload code'
+    elif app.is_idle():
+        message = 'Application has been updated, recorder is idle, reloading code'
+    else:
         message = (
             'Application has been updated, '
             'will reload code when there are no recording tasks'
         )
-    else:
-        message = 'Application has been updated, already waiting to reload code'
 
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
