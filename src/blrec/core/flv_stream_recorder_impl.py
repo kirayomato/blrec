@@ -59,6 +59,7 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
             user_name_provider=lambda: live.user_info.name,
             bytes_provider=lambda: self._dl_statistics.count,
         )
+        # 订阅落后重启请求，回调来自采集线程，见 _on_lagging
         self._lag_monitor.lagging.subscribe(self._on_lagging)
 
         self._stream_parser = core_ops.StreamParser(

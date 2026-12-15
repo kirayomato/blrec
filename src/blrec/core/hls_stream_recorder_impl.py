@@ -87,6 +87,7 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
             lambda: self._playlist_dumper.duration,
             self._playlist_dumper.file_closed,
         )
+        # 订阅落后重启请求，回调来自定时线程，见 _on_lagging
         self._lag_monitor.lagging.subscribe(self._on_lagging)
 
         self._prober.profiles.subscribe(self._on_profile_updated)

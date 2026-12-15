@@ -17,6 +17,7 @@ from blrec.utils.mixins import AsyncCooperationMixin
 __all__ = ('RecordingLagMonitor', 'RecordingLaggingError')
 
 _NOTIFY_RATE_RATIO = 0.95
+_LOG_MIN_LAG = 5.0
 
 
 def _format_duration(seconds: float) -> str:
@@ -76,8 +77,9 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     FLV：管道中按 tag 时间戳增量计算，见 __call__。
     HLS：分片落盘后累计时长，再由定时线程采样，见 attach/start。
 
-    落后超过 lag_threshold 走异常通道通知（间隔 repeat_interval），
-    rate 高于 0.95 倍 media rate 时不通知。lag 达到阈值且 rate 连续
+    落后超过 lag_threshold 走异常通道通知（间隔 repeat_interval，
+    且落后量需比上次通知时增长），rate 高于 0.95 倍 media rate 时不通知。
+    进度日志同样仅在落后量比上次输出时增长才打印。lag 达到阈值且 rate 连续
     rate_gap_duration 秒低于 0.8 倍 media rate 时通过 lagging 通知
     录制器断流重拉，同样受 repeat_interval 节流。
     """
@@ -131,6 +133,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._last_ts: Optional[float] = None
         self._last_log_wall: Optional[float] = None
         self._last_notify_wall: Optional[float] = None
+        self._last_log_lag: float = 0.0
+        self._last_notify_lag: float = 0.0
         self._last_restart_wall: Optional[float] = None
         self._restart_sample_wall: Optional[float] = None
         self._restart_sample_lag: float = 0.0
@@ -163,6 +167,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._last_ts = None
             self._last_log_wall = None
             self._last_notify_wall = None
+            self._last_log_lag = 0.0
+            self._last_notify_lag = 0.0
             self._restart_sample_wall = None
             self._rate_gap_since = None
             self._lag = 0.0
@@ -270,7 +276,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         media_rate: Optional[float],
         cause: Optional[str],
     ) -> None:
-        if abs(lag) < 5:
+        if abs(lag) < _LOG_MIN_LAG:
             return
         rate_string = _format_rate(rate)
         media_rate_string = _format_rate(media_rate)
@@ -367,46 +373,54 @@ class RecordingLagMonitor(AsyncCooperationMixin):
                     self._rate_gap_since = now
             else:
                 self._rate_gap_since = None
+            # 录制速度低于media rate阈值持续时间
             rate_gap_sustained = (
                 self._rate_gap_since is not None
                 and now - self._rate_gap_since >= self._rate_gap_duration
             )
 
+            if lag < _LOG_MIN_LAG:
+                self._last_log_lag = 0.0
             logging = (
                 self._last_log_wall is None
                 or now - self._last_log_wall >= self._interval
-            )
+            ) and lag > self._last_log_lag
             if logging:
                 self._last_log_wall = now
+                self._last_log_lag = lag
 
             notifying = False
             restarting = False
             restart_by_rate_gap = False
             if lag >= self._lag_threshold:
-                if not rate_near_media and (
-                    self._last_notify_wall is None
-                    or now - self._last_notify_wall >= self._repeat_interval
+                if (
+                    not rate_near_media
+                    and (
+                        self._last_notify_wall is None
+                        or now - self._last_notify_wall >= self._repeat_interval
+                    )
+                    and lag > self._last_notify_lag
                 ):
                     self._last_notify_wall = now
+                    self._last_notify_lag = lag
                     notifying = True
             elif lag < self._lag_threshold / 2:
                 self._last_notify_wall = None
+                self._last_notify_lag = 0.0
 
             # 重启间隔不随 reset() 复位：重启后落后量归零，
             # 若同一条链路依然很慢，避免每次到阈值就切一次文件。
             restart_eligible = self._last_restart_wall is None or (
                 now - self._last_restart_wall >= self._repeat_interval
             )
-            if rate_gap_sustained and lag >= self._lag_threshold and restart_eligible:
-                self._last_restart_wall = now
-                restarting = True
-                restart_by_rate_gap = True
-            # if lag >= self._lag_threshold * 2:
-            #     # 达到两倍阈值：不做增长确认，直接请求重启
-            #     self._restart_sample_wall = None
-            #     if restart_eligible:
-            #         self._last_restart_wall = now
-            #         restarting = True
+            if restart_eligible:
+                # 正常触发：墙体速率持续低于媒体码率，且时间轴已落后
+                if rate_gap_sustained and lag >= self._lag_threshold:
+                    restarting = True
+                    restart_by_rate_gap = True
+                # 兜底：落后超过两倍阈值不再要求速率分叉，避免长期不重拉
+                elif lag >= self._lag_threshold * 2:
+                    restarting = True
             # elif lag >= self._lag_threshold:
             #     if self._restart_sample_wall is None:
             #         self._restart_sample_wall = now
@@ -427,10 +441,12 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         if notifying or restarting:
             self._notify(lag, media, elapsed, restarting, cause, rate, media_rate)
         if restarting:
+            self._last_restart_wall = now
             reason = ' (rate below media rate)' if restart_by_rate_gap else ''
             logger.warning(
                 f'Recording lagged behind by {lag:.0f}s, requesting restart{reason}'
             )
+            # 重启请求起点：订阅方在录制器实现里，收到后切回事件循环执行
             self._lagging.on_next(lag)
 
     def _monitor(self, source: FLVStream) -> FLVStream:

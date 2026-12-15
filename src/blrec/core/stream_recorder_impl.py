@@ -349,6 +349,7 @@ class StreamRecorderImpl(
         async with self._stopped_lock:
             if self._stopped or self._restarting:
                 return
+            # _restarting 防止重入，也让 _reset() 保留已录制的文件列表
             self._restarting = True
             self._keep_statistics = keep_statistics
             try:
@@ -361,8 +362,10 @@ class StreamRecorderImpl(
     def _on_lagging(self, lag: float) -> None:
         # 回调来自采集线程或定时线程，必须非阻塞地切回事件循环：
         # 阻塞等待 _do_stop 的 join 会与当前线程互等。
+        # 重启时刻下发前端，在落后图表上画竖线
         self._lag_restart_times.append(time.time())
         try:
+            # keep_statistics 让新旧文件的统计与文件列表跨重启连续
             future = self._run_coroutine(self.restart(keep_statistics=True))
         except Exception as e:
             self._logger.warning(f'Failed to restart stream recorder: {repr(e)}')
