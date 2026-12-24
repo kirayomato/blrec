@@ -260,9 +260,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
 
     def _tick(self, stop_event: threading.Event) -> None:
         while not stop_event.wait(self._tick_interval):
-            media = self._media_duration()
-            if media > 0:
-                self._update(media)
+            if self._media_duration() > 0:
+                self._update()
 
     def _media_duration(self) -> float:
         with self._lock:
@@ -271,8 +270,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     def _on_duration_updated(self, duration: float) -> None:
         with self._lock:
             self._last_file_duration = duration
-            media = self._duration_base + duration
-        self._update(media)
+        self._update()
 
     def _on_file_closed(self, path: str) -> None:
         # PlaylistDumper 发出 file_closed 时自身时长尚未清零，直接累加实际末值
@@ -438,9 +436,11 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     def _cause(self, lag: float) -> Optional[str]:
         return 'timeline behind' if lag >= self._lag_threshold else None
 
-    def _update(self, media: float) -> None:
-        now = time.monotonic()
+    def _update(self, media: Optional[float] = None) -> None:
         with self._lock:
+            now = time.monotonic()
+            if media is None:
+                media = self._duration_base + self._last_file_duration
             prev_media = self._last_media if self._last_media is not None else media
             if media < prev_media:
                 # 媒体时长回退时平移基准保持 lag 连续，不中断采样避免卡死
@@ -599,6 +599,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
                 # 兜底：落后超过两倍阈值且窗口下载未跟上媒体码率，避免历史丢分片台阶误重拉
                 elif lag >= self._lag_threshold * 2 and not rate_near_media:
                     restarting = True
+                if restarting:
+                    self._last_restart_wall = now
             # elif lag >= self._lag_threshold:
             #     if self._restart_sample_wall is None:
             #         self._restart_sample_wall = now
@@ -619,7 +621,6 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         if notifying or restarting:
             self._notify(lag, media, elapsed, restarting, cause, dl_rate, media_rate)
         if restarting:
-            self._last_restart_wall = now
             reason = ' (rate below media rate)' if restart_by_rate_gap else ''
             logger.warning(
                 f'Recording lagged behind by {lag:.0f}s, requesting restart{reason}'
