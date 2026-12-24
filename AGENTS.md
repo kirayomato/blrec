@@ -306,6 +306,9 @@ RecordTaskManager
 - **async 事件监听器里不能用 `threading.Lock` 包住 `await`**：日志停在 `dump:_close_file` 与 `stream_recorder_impl:_on_video_file_closed` 各两次（同一文件重复触发），之后所有房间的录制、HTTP 接口、后处理一起停摆，无异常也不退出
   - 原因：`_on_video_file_closed` 经 `_emit_event` → `_call_coroutine` 把 `_emit('video_file_completed')` 投递到共享主事件循环；监听器持 `threading.Lock`（阻塞式、不可重入）再 `await`，第二次事件进入时在同一事件循环线程上阻塞式 `acquire()`，把整个线程冻住，与 `_call_coroutine(...).result()` 的调用方互等（同类互等见上条「录制重启必须非阻塞地切回事件循环」）
   - 做法：`core/danmaku_dumper.py` / `core/raw_danmaku_dumper.py` / `core/cover_downloader.py` 的 `_lock` 统一用 `asyncio.Lock` + `async with`；新增 async 监听器时不要引入阻塞式同步锁
+- **采集线程与 Disposer 线程并发调用 `flv/operators/dump.py::Dumper._close_file` 会重复派发 `file_closed`**：日志中同一文件的 `Closed file` 与 `Video file completed` 各出现两次，是上面那条死锁的触发源
+  - 原因：原实现仅以 `not self._file.closed` 判重，检查与 `close()` 之间无锁；两线程都通过后读到同一个 `self._path` 并各自发事件，`file.close()` 幂等所以不抛异常
+  - 做法：用 `_file_lock` 把「检查 → 取 path → `close()` → 置空 `_file`」原子化，`_open_file` / `_reset` / `path` 同锁保护；`_close_file(reset=True)` 把 `_reset` 的清理并入同一临界区，避免 `_close_file()` 与 `_reset()` 两步之间插入 `_open_file()` 导致新文件被置空而漏发 `file_closed`。但 `_file_closed.on_next` 与 `_path_provider()` 必须在锁外调用——前者同步触发监听器并经 `_call_coroutine` 等主事件循环，后者同样会 `_call_coroutine` 取直播间时间戳，持锁调用会引入新的互等
 
 ### 前端
 

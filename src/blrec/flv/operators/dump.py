@@ -1,6 +1,7 @@
 import io
 import os
 import re
+from threading import Lock
 from typing import Callable, Optional, Tuple
 
 from loguru import logger
@@ -26,17 +27,22 @@ class Dumper:
         self._file_closed: Subject[str] = Subject()
         self._size_updates: Subject[int] = Subject()
         self._timestamp_updates: Subject[int] = Subject()
+        self._file_lock = Lock()
         self._prev_path = ''
         self._reset()
 
     def _reset(self) -> None:
-        self._path: str = ''
-        self._file: Optional[io.BufferedReader] = None
-        self._flv_writer: Optional[FlvWriter] = None
+        with self._file_lock:
+            self._path: str = ''
+            self._file: Optional[io.BufferedReader] = None
+            self._flv_writer: Optional[FlvWriter] = None
+            self.timestamp: int = 0
+            self.ts0: int = 0
 
     @property
     def path(self) -> str:
-        return self._path
+        with self._file_lock:
+            return self._path
 
     @property
     def file_opened(self) -> Observable[Tuple[str, int]]:
@@ -58,14 +64,18 @@ class Dumper:
         return self._dump(source)
 
     def _open_file(self) -> None:
-        self._path, self.timestamp = self._path_provider()
-        # 视频参数变化会在同一秒内触发 split，此时新分段会拿到与上一段完全相同的路径。
-        # 直接以 'wb' 打开会把刚写完的上一段静默截断，故此处递增后缀避让。
-        if self._path == self._prev_path:
-            self._path = self._next_available_path(self._path)
-        self._file = open(self._path, 'wb', buffering=self.buffer_size)  # type: ignore
-        logger.debug(f'Opened file: {self._path}')
-        self._file_opened.on_next((self._path, self.timestamp))
+        # _path_provider 可能阻塞等待主事件循环，必须在锁外调用
+        _path, _timestamp = self._path_provider()
+        with self._file_lock:
+            # 视频参数变化会在同一秒内触发 split，此时新分段会拿到与上一段完全相同的路径。
+            # 直接以 'wb' 打开会把刚写完的上一段静默截断，故此处递增后缀避让。
+            if _path == self._prev_path:
+                _path = self._next_available_path(_path)
+            self._path = _path
+            self.timestamp = _timestamp
+            self._file = open(_path, 'wb', buffering=self.buffer_size)  # type: ignore
+        logger.debug(f'Opened file: {_path}')
+        self._file_opened.on_next((_path, _timestamp))
 
     @staticmethod
     def _next_available_path(path: str) -> str:
@@ -84,14 +94,27 @@ class Dumper:
                 return candidate
             index += 1
 
-    def _close_file(self) -> None:
-        if self._file is not None and not self._file.closed:
+    def _close_file(self, reset: bool = False) -> None:
+        # 检查、关闭与置空必须原子化：采集线程与 Disposer 线程会并发调用本方法，
+        # 且 _file_closed.on_next 会阻塞等待主事件循环，故事件派发放在锁外。
+        # reset=True 把 _reset 的状态清理并入同一临界区，避免两步之间插入 _open_file
+        # 导致新文件被置空而漏发 file_closed。
+        with self._file_lock:
+            if self._file is None or self._file.closed:
+                if reset:
+                    self._path = ''
+                    self._flv_writer = None
+                return
             _path = self._path
             self.ts0 = self.timestamp
             self._file.close()
+            self._file = None
+            if reset:
+                self._path = ''
+                self._flv_writer = None
             self._prev_path = _path
-            logger.debug(f'Closed file: {_path}')
-            self._file_closed.on_next(_path)
+        logger.debug(f'Closed file: {_path}')
+        self._file_closed.on_next(_path)
 
     def _dump(self, source: FLVStream) -> FLVStream:
         def subscribe(
@@ -100,8 +123,7 @@ class Dumper:
         ) -> abc.DisposableBase:
             subscription = SerialDisposable()
 
-            self._close_file()
-            self._reset()
+            self._close_file(reset=True)
 
             def on_next(item: FLVStreamItem) -> None:
                 try:
@@ -121,23 +143,19 @@ class Dumper:
 
                     observer.on_next(item)
                 except Exception as e:
-                    self._close_file()
-                    self._reset()
+                    self._close_file(reset=True)
                     observer.on_error(e)
 
             def on_completed() -> None:
-                self._close_file()
-                self._reset()
+                self._close_file(reset=True)
                 observer.on_completed()
 
             def on_error(e: Exception) -> None:
-                self._close_file()
-                self._reset()
+                self._close_file(reset=True)
                 observer.on_error(e)
 
             def dispose() -> None:
-                self._close_file()
-                self._reset()
+                self._close_file(reset=True)
 
             subscription.disposable = source.subscribe(
                 on_next, on_error, on_completed, scheduler=scheduler
