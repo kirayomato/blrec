@@ -98,7 +98,9 @@ npm test         # 单元测试
 后端顶层包（`src/blrec/`，按职责分类）：
 
 **录制与媒体**
-- `core/` - 核心录制逻辑。`recorder.py` 是录制主控，驱动 `stream_recorder.py`（FLV/HLS 两种实现由 `flv_stream_recorder_impl.py` / `hls_stream_recorder_impl.py` 提供）、`danmaku_receiver.py` / `raw_danmaku_receiver.py`（弹幕与原始弹幕的接收侧，cmd → 领域消息）、`danmaku_dumper.py`（弹幕→XML）、`raw_danmaku_dumper.py`（原始弹幕→JSONL）、`cover_downloader.py`（封面下载）、`metadata_provider.py`、`path_provider.py`、`stream_param_holder.py`、`statistics.py`。`operators/recording_lag_monitor.py` 的 `RecordingLagMonitor` 统计录制落后直播的秒数（FLV 按 tag 时间戳增量；HLS 按 `PlaylistDumper.duration` 累计、切文件时先记入已完成部分），≥60s 走异常中心通知（600s 节流且落后量需比上次通知时增长），`dl_rate` 高于 0.95 倍 media rate 时不通知，数值经 `TaskStatus.rec_lag` 输出给前端；重启时刻另记入 `StreamRecorderImpl._lag_restart_times`（最近 10 次），经 `TaskStatus.lag_restart_times` 下发，前端落后图表用 markLine 竖线标记。进度日志和落后告警同时打印按媒体时间的码率（下载字节 / 媒体时间戳推进）与 `dl_rate`（下载字节 / 墙钟），两者分叉即网络/链路跟不上；分类只标记 `timeline behind`。进度日志同样仅在落后量比上次输出时增长才打印。mediaRate 是 60s 滑动窗口内的下载字节 / 媒体时间戳推进（按 `rate_sample_interval` 节流采样，每次更新以窗口内最早样本为基准重算，值随时间连续变化；窗口内媒体推进不足 `media_rate_min_span` 时取 0 表示未知，此时比值不参与判定），日志、重启判定与 `TaskStatus.media_rate` / `TaskStatusHistory.media_rate` 共用，前端在「录制速度」图上叠加橙色实线「媒体码率」。断流重拉仅由 lag 达到阈值且 `dl_rate` 连续 60s 低于 0.8 倍媒体码率触发，受 600s 节流。`operators/stream_url_resolver.py` 负责取流地址并在重启/重连时环形轮换线路：`rotate_routes()` 切到列表内下一条（不记失败、不拉黑），`reset()` 只清当前线路、保留 `_last_host`，因此重启后不会每次都落回第一个节点
+- `core/` - 核心录制逻辑。`recorder.py` 是录制主控，驱动 `stream_recorder.py`（FLV/HLS 两种实现由 `flv_stream_recorder_impl.py` / `hls_stream_recorder_impl.py` 提供）
+  - 其余模块：`danmaku_receiver.py` / `raw_danmaku_receiver.py`（弹幕与原始弹幕的接收侧，cmd → 领域消息）、`danmaku_dumper.py`（弹幕→XML）、`raw_danmaku_dumper.py`（原始弹幕→JSONL）、`cover_downloader.py`（封面下载）、`metadata_provider.py`、`path_provider.py`、`stream_param_holder.py`、`statistics.py`
+- `core/operators/` - `recording_lag_monitor.py` 的落后监控见「录制落后监控」小节；`stream_url_resolver.py` 负责取流地址并在重启/重连时环形轮换线路（见 Common Gotchas）
 - `flv/` - FLV 流解析与元数据注入。含 AMF/AVC 编解码、`metadata_analysis.py` / `metadata_injection.py`（在 FLV 中读写 keyframe 元数据）、`bits_io.py` / `struct_io.py` 等底层 IO
 - `hls/` - HLS 流处理（TS 分片）
 - `danmaku/` - 弹幕文件层。`io.py` 负责 XML 读写（`<d>` / `<gift>` / `<guard>` / `<sc>` / `<toast>`）、`combination.py` 与 `concatenation.py` 处理多分片弹幕的合并
@@ -127,6 +129,28 @@ npm test         # 单元测试
 - `path/` - 路径拼装（`cover_path` / `danmaku_path` / `playlist_path` 等）
 - `update/` - 查询 PyPI 最新版本；`helpers.py` 另有 `find_repo_dir()`（从包目录向上找含 `.git` 的仓库根）、`git_pull()`（在仓库根跑 `git pull --ff-only`，stdout 与 stderr 合并返回）与 `git_head_commit()`（`git rev-parse HEAD`），供 `/api/v1/update/git` 使用
 - `utils/` - 通用工具。`ffprobe.py`、`libc.py`（`malloc_trim`，任务销毁后归还内存）、`io.py`、`hash.py`、`string.py`、`url.py`、`patterns.py`、`mixins.py`、`operators/`（子包）、`git.py`（`get_git_info` 返回 `GitInfo`：`describe` 版本、当前分支、HEAD 提交标题；从包目录向上找 `.git`，非 git 安装全为 `None`）
+
+### 录制落后监控（`core/operators/recording_lag_monitor.py`）
+
+`RecordingLagMonitor` 统计录制落后直播的秒数，数值经 `TaskStatus.rec_lag` 输出给前端。
+
+- **计量口径**
+  - FLV：按 tag 时间戳增量累计（段内时间戳只增不减），不启动 `_tick`，仅在 tag 到达时更新
+  - HLS：按 `PlaylistDumper.duration` 累计；切文件时以 `file_closed` 时刻 `duration_provider()` 实际末值（尚未清零）累加进 `_duration_base` 并清零当前段时长 `_last_file_duration`，由 `_tick` 定时线程按 `tick_interval` 采样
+- **通知与重启**
+  - `lag ≥ 60s` 且非枯竭挂起时走异常中心通知，600s 节流且落后量需比上次通知时增长；窗口平均下载速率高于 0.95 倍媒体码率时不通知（`media_rate` 未知为 0 时不豁免通知）
+  - 重启时刻另记入 `StreamRecorderImpl._lag_restart_times`（最近 10 次），经 `TaskStatus.lag_restart_times` 下发，前端落后图表用 markLine 竖线标记
+- **日志与码率**
+  - 进度日志和落后告警同时打印按媒体时间的码率（下载字节 / 媒体时间戳推进）与 `dl_rate`（下载字节 / 墙钟），两者分叉即网络/链路跟不上；分类只标记 `timeline behind`。进度日志仅在落后量比上次输出时增长才打印
+  - `media_rate`：60s 滑动窗口内的下载字节 / 媒体时间戳推进（按 `rate_sample_interval` 节流采样，每次以窗口内最早样本为基准重算，值随时间连续变化；窗口内媒体推进不足 `media_rate_min_span` 时取 0 表示未知，不豁免通知），日志、重启判定与 `TaskStatus.media_rate` / `TaskStatusHistory.media_rate` 共用，前端在「录制速度」图上叠加橙色实线「媒体码率」
+- **断流重拉**（600s 节流）
+  - lag 达到阈值且窗口平均下载速率连续 60s 低于 0.8 倍媒体码率时触发。窗口平均下载速率与 `media_rate` 同为 60s 窗口的下载字节 / 墙钟（避免 HLS 整分片脉冲入账导致瞬时 `dl_rate` 归 0 误判）；窗口墙钟不足 `media_rate_min_span` 或无 `bytes_provider` 时回退 `dl_rate`
+  - 兜底：lag 达到两倍阈值（120s）且窗口平均下载速率未高于 0.95 倍媒体码率时触发
+- **源头供流枯竭豁免**：按固定低字节阈值 `stall_low_byte_rate`（10 KB/s，连续区间字节速率低于该值；健康慢链路每秒仍有几十 KB 流量，不满足该阈值）
+  - HLS：连续低字节段（且段内媒体推进 / 墙钟 < `stall_media_ratio`）持续 `stall_suppress_duration`（2s）进入候选抑制，持续 `stall_duration`（8s）确认停滞；按 `_wall_credited_until` 水位线把候选段墙钟追溯补进 `_stalled_wall` 从 lag 扣除（lag 回落到枯竭段起点水平并挂起）；恢复供流立即退出并补扣最后一次采样到恢复间未被媒体推进覆盖的墙钟，仅打本地 `logger.info`
+  - FLV：相邻两次更新间隔 ≥ `gap_min_duration`（10s）时判定长空档。若上次空档结束到本次空档开始（不含本次空档墙钟）的媒体流速（媒体推进 / 墙钟）≥ `gap_media_flow_ratio`（0.8，首次空档直接满足），把空档中未被媒体推进覆盖的墙钟（`wall_delta - 本次恢复媒体推进`）计入 `_stalled_wall` 免除，并在空档后 `gap_min_duration` 冷却期内抑制通知/重拉（防恢复 burst/GATHER 批量吐 tag 尖峰）
+  - 反向情形：媒体流速持续低于 0.8（本地链路持续慢而非源头断流）则本次不免除且不刷新冷却时间，`gap_cooling` 自然过期后正常告警/重拉（不用间隔平均字节速率判空档，避免恢复首帧/GATHER 预下载字节混入分子导致漏扣形成永久 lag 台阶）
+- **其它**：`media` 回退时平移 `_media_base` 锚点保持 lag 连续、不中断采样；`stop()` 在锁内取局部 `stop_event`
 
 ### 组件关系
 
@@ -168,9 +192,18 @@ RecordTaskManager
 | `recordings.py` | `/api/v1/recordings` |
 | `websockets.py` | 无前缀，`/ws/v1/events`、`/ws/v1/exceptions` |
 
-`application.py` 的 `/restart` 是应用层软重启（`exit()` + `launch()`，模块仍在 `sys.modules`，源码改动不生效）；`/reload` 才是重载代码：通过后台任务在响应返回后用 `os.execvpe` 按当前命令行重启进程，重启前剔除 `--open` 以免重复打开浏览器。命令行与环境变量原样复用，因此启动时由 CLI 写入的 `BLREC_*` 覆盖项在重启后依然生效。`/reload_when_idle` 把重载排成 `Application._idle_reload_task`，每 5s 用 `Application.is_idle()` 检查一次，直到没有任何任务处于 `recording` / `remuxing` / `injecting` 才真正调用 `reload_code()`；空任务列表或任务都在 `waiting` 时立即生效，排队期间新开播会继续等。响应为 202，重复调用不会叠加排队。
+`application.py` 的重启/重载：
 
-`update.py` 的 `/git` 在仓库根（`find_repo_dir()` 从包目录向上找 `.git`）跑 `git pull --ff-only`：只接受 fast-forward，本地有分叉/未提交冲突时 git 直接报错、工作区不变。找不到仓库返回 404，`git pull` 退出码非 0 返回 500 并原样带回输出且不重载；成功时用 pull 前后的 `git rev-parse HEAD` 判断有无更新，HEAD 没变返回 200 且不排重载，HEAD 变了返回 202 并接着调 `reload_code_when_idle()`（`data.reload_queued` 表示是否新排上队，`data.updated` 表示 HEAD 是否变化）。因此拉取到新代码后仍要等当前录制结束才重启进程。
+- `/restart` 是应用层软重启（`exit()` + `launch()`，模块仍在 `sys.modules`，源码改动不生效）
+- `/reload` 才是重载代码：通过后台任务在响应返回后用 `os.execvpe` 按当前命令行重启进程，重启前剔除 `--open` 以免重复打开浏览器。命令行与环境变量原样复用，因此启动时由 CLI 写入的 `BLREC_*` 覆盖项在重启后依然生效
+- `/reload_when_idle` 把重载排成 `Application._idle_reload_task`，每 5s 用 `Application.is_idle()` 检查一次，直到没有任何任务处于 `recording` / `remuxing` / `injecting` 才真正调用 `reload_code()`；空任务列表或任务都在 `waiting` 时立即生效，排队期间新开播会继续等。响应为 202，重复调用不会叠加排队
+
+`update.py` 的 `/git` 在仓库根（`find_repo_dir()` 从包目录向上找 `.git`）跑 `git pull --ff-only`：
+
+- 只接受 fast-forward，本地有分叉/未提交冲突时 git 直接报错、工作区不变
+- 找不到仓库返回 404，`git pull` 退出码非 0 返回 500 并原样带回输出且不重载
+- 成功时用 pull 前后的 `git rev-parse HEAD` 判断有无更新：HEAD 没变返回 200 且不排重载；HEAD 变了返回 202 并接着调 `reload_code_when_idle()`（`data.reload_queued` 表示是否新排上队，`data.updated` 表示 HEAD 是否变化）
+- 因此拉取到新代码后仍要等当前录制结束才重启进程
 
 ### 前端结构（`webapp/src/app/`）
 
@@ -183,7 +216,8 @@ RecordTaskManager
 - `core/` - HTTP 服务、拦截器、模型
 
 `settings/` 子组件（`settings-routing.module.ts` 里是**平铺路由**，没有嵌套）：
-- 组件目录：`output-settings`、`recorder-settings`、`danmaku-settings`、`post-processing-settings`、`disk-space-settings`、`bili-api-settings`、`header-settings`、`logging-settings`、`notification-settings`（内含 email / serverchan / pushdeer / pushplus / telegram / bark / gotify 共 7 个渠道子页）、`webhook-settings`（内含 `webhook-manager`）
+- 组件目录：`output-settings`、`recorder-settings`、`danmaku-settings`、`post-processing-settings`、`disk-space-settings`、`bili-api-settings`、`header-settings`、`logging-settings`、`notification-settings`、`webhook-settings`
+- `notification-settings` 内含 email / serverchan / pushdeer / pushplus / telegram / bark / gotify 共 7 个渠道子页；`webhook-settings` 内含 `webhook-manager`
 - 路由 path 与组件名不同名，需要对照：`''` → `SettingsComponent`（主页），`email-notification` / `serverchan-notification` / `pushdeer-notification` / `pushplus-notification` / `telegram-notification` / `bark-notification` / `gotify-notification`，以及 **`webhooks`（复数）** → `WebhookManagerComponent`
 - 每个子路由都配了对应的 Resolver（`settings/shared/services/*.resolver.ts`），靠 `resolve: { settings: ... }` 在进入组件前预取设置
 
@@ -241,11 +275,25 @@ RecordTaskManager
 - **环境变量开关**：`BLREC_CONFIG` / `BLREC_OUT_DIR` / `BLREC_LOG_DIR` / `BLREC_API_KEY` / `BLREC_IPV4` / `BLREC_DANMAKU_ONLY` / `BLREC_PROGRESS` 等，CLI 参数只是这些环境变量的前置写法
 - **pydantic validator 不能重复注册**：在同一进程内删掉 `blrec.setting` 的 `sys.modules` 条目后重新导入，会报 `ConfigError: duplicate validator function ... set allow_reuse=True`。写验证脚本时每个导入场景要用独立进程
 - **设置变更的时序**：`SettingsManager.change_settings()` 里若要在写入后拿到"旧值"，必须在 `update_settings()` **之前**读取 `dst_*`。写入之后 `dst` 已被覆盖，`dst.cookie != src.cookie` 之类的新旧比较恒为 False
-- **服务端写入的元数据要挡住客户端伪造**：`SettingsIn` 是客户端可控的输入模型。像"cookie 上次更新时刻""最近一次登录结果"这类只应由服务端写的字段，不能出现在 `SettingsIn` 所接受的子模型里 —— 做法是让 `SettingsIn.header` 用更窄的 `HeaderOptions`（只含 `user_agent` / `cookie`），同时在 `SettingsOut` 显式声明 `header: HeaderSettings`。若只在 `SettingsIn` 收窄而不覆盖 `SettingsOut`，pydantic 会把子类**静默降级**成父类，字段被丢掉
-- **弹幕 XML 写入前必须按 XML 1.0 字符集过滤**：`danmaku/io.py` 往 lxml 节点填 `uname` / `text` 时，只要含 `U+FFFE`、`U+FFFF` 或半个 emoji 造成的 lone surrogate（如 `'\ud83d'`），就抛 `ValueError: All strings must be XML compatible`，整个弹幕文件写入中断。原因是 lxml 只接受 XML 1.0 `Char` 产生式允许的字符，比 `unicodedata.category(c) != 'Cc'` 严得多（`Cs` / 非字符 `Cn` 都漏网）。现在 `remove_control_characters()` 按码位区间过滤，`record_value_serializer()` 也走它，新增写入字段别绕过这两个入口。真剔除字符时会打一条 WARNING（含码位、字段名、原文片段，同一码位 60 秒限流），日志里搜 `XML-incompatible` 即可反查脏数据来自哪条弹幕/哪个字段。万一写盘仍然失败，`_dumping_loop` 会把异常包成 `DanmakuWriteError`，message 里带原始消息的 `repr`（前端异常弹窗、`format_exception`、日志都能看到，`_handle_message` 的拆分就是为这层包装服务的），这层包装不要去掉
-- **录制重启必须非阻塞地切回事件循环**：`StreamRecorderImpl._emit_event()` 内部是 `_call_coroutine(...).result()`，会阻塞调用线程。落后监控是在采集线程或定时线程里触发重启的，此时若用 `_emit_event()` 发事件，线程卡在等事件循环，而事件循环正卡在 `_do_stop()` 的 `run_in_executor(thread.join)` 上等同一个线程 —— 两边互等、录制永久挂死。正确做法是 `_run_coroutine()` 只提交不等待，用 future 的 done callback 记录异常；`restart()` 持 `_stopped_lock` 执行，与外部 `start()` / `stop()` 串行，并在 `_do_stop` 期间用 `_restarting` 抑制 `stream_recording_completed`（否则 `Recorder` 会把整场录制停掉）。落后触发的重启传 `keep_statistics=True`：`_do_start()` 在重启时用 `resume()` 续接 `Statistics`（保存 `_start_time` 与累计字节数），普通启停才 `reset()`。`StreamStatistics` / `SizedStatistics` 的 `__call__` 不再在订阅时自动复位，新增统计运算符时别把 `reset()` 塞回去，否则重启后 `_run()` 重新订阅时会再次清零，`keep_statistics` 就失效了。文件列表同理：`_do_restart()` 期间 `_restarting` 为真，`_reset()` 不清 `_files`，新一场直播由 `Recorder._prepare()` 调 `clear_files()`
-- **换线路要先 `rotate_routes()` 再 `reset()`**：`reset()` 会清空 `_stream_urls`，反过来 `rotate_routes()` 只剩「清空 `_stream_params`、下次重拉 API」这一条路，多一次调用，新列表若仍只有一条就等于没换。`StreamURLResolver` 是**纯环形轮换**，不记失败也不拉黑，`reset()` 故意不清 `_last_host` —— 清了轮换就退化成「每次重启都用第一个」。FLV 的 EOF/`FlvDataError` 在 `StreamParser._before_retry` 里轮换，不经过上面两个异常处理器，新增错误类型时记得在那儿也接一份
-- **aiohttp `ws_connect(timeout=...)` 控制的是 close 握手等待，不是连接超时**：`DanmakuClient._disconnect()` 调 `ws.close()` 时会等服务端回 CLOSE 帧，`ws_connect(timeout=5)` 在 aiohttp 里被解释成 `ClientWSTimeout(ws_close=5)`，网络差时每个房间退出都要等满 5 秒，且 float 写法已 deprecated。正确写法是显式传 `ClientWSTimeout(ws_close=1)`；接收超时由 `_receive()` 自己传 `timeout`，不受影响
+- **服务端写入的元数据要挡住客户端伪造**：`SettingsIn` 是客户端可控的输入模型。像"cookie 上次更新时刻""最近一次登录结果"这类只应由服务端写的字段，不能出现在 `SettingsIn` 所接受的子模型里
+  - 做法：让 `SettingsIn.header` 用更窄的 `HeaderOptions`（只含 `user_agent` / `cookie`），同时在 `SettingsOut` 显式声明 `header: HeaderSettings`
+  - 若只在 `SettingsIn` 收窄而不覆盖 `SettingsOut`，pydantic 会把子类**静默降级**成父类，字段被丢掉
+- **弹幕 XML 写入前必须按 XML 1.0 字符集过滤**：`danmaku/io.py` 往 lxml 节点填 `uname` / `text` 时，只要含 `U+FFFE`、`U+FFFF` 或半个 emoji 造成的 lone surrogate（如 `'\ud83d'`），就抛 `ValueError: All strings must be XML compatible`，整个弹幕文件写入中断
+  - 原因：lxml 只接受 XML 1.0 `Char` 产生式允许的字符，比 `unicodedata.category(c) != 'Cc'` 严得多（`Cs` / 非字符 `Cn` 都漏网）
+  - 已经由 `remove_control_characters()` 按码位区间过滤，`record_value_serializer()` 也走它；新增写入字段别绕过这两个入口
+  - 真剔除字符时会打一条 WARNING（含码位、字段名、原文片段，同一码位 60 秒限流），日志里搜 `XML-incompatible` 即可反查脏数据来自哪条弹幕/哪个字段
+  - 万一写盘仍然失败，`_dumping_loop` 会把异常包成 `DanmakuWriteError`，message 里带原始消息的 `repr`（前端异常弹窗、`format_exception`、日志都能看到，`_handle_message` 的拆分就是为这层包装服务的），这层包装不要去掉
+- **录制重启必须非阻塞地切回事件循环**：`StreamRecorderImpl._emit_event()` 内部是 `_call_coroutine(...).result()`，会阻塞调用线程。落后监控是在采集线程或定时线程里触发重启的，此时若用 `_emit_event()` 发事件，线程卡在等事件循环，而事件循环正卡在 `_do_stop()` 的 `run_in_executor(thread.join)` 上等同一个线程 —— 两边互等、录制永久挂死
+  - 做法：`_run_coroutine()` 只提交不等待，用 future 的 done callback 记录异常
+  - `restart()` 持 `_stopped_lock` 执行，与外部 `start()` / `stop()` 串行，并在 `_do_stop` 期间用 `_restarting` 抑制 `stream_recording_completed`（否则 `Recorder` 会把整场录制停掉）
+  - 落后触发的重启传 `keep_statistics=True`：`_do_start()` 在重启时用 `resume()` 续接 `Statistics`（保存 `_start_time` 与累计字节数），普通启停才 `reset()`
+  - `StreamStatistics` / `SizedStatistics` 的 `__call__` 不再在订阅时自动复位；新增统计运算符时别把 `reset()` 塞回去，否则重启后 `_run()` 重新订阅时会再次清零，`keep_statistics` 就失效了
+  - 文件列表同理：`_do_restart()` 期间 `_restarting` 为真，`_reset()` 不清 `_files`，新一场直播由 `Recorder._prepare()` 调 `clear_files()`
+- **换线路要先 `rotate_routes()` 再 `reset()`**：`reset()` 会清空 `_stream_urls`，反过来 `rotate_routes()` 只剩「清空 `_stream_params`、下次重拉 API」这一条路，多一次调用，新列表若仍只有一条就等于没换
+  - `StreamURLResolver` 是**纯环形轮换**，不记失败也不拉黑；`reset()` 故意不清 `_last_host` —— 清了轮换就退化成「每次重启都用第一个」
+  - FLV 的 EOF/`FlvDataError` 在 `StreamParser._before_retry` 里轮换，不经过上面两个异常处理器，新增错误类型时记得在那儿也接一份
+- **aiohttp `ws_connect(timeout=...)` 控制的是 close 握手等待，不是连接超时**：`DanmakuClient._disconnect()` 调 `ws.close()` 时会等服务端回 CLOSE 帧，`ws_connect(timeout=5)` 在 aiohttp 里被解释成 `ClientWSTimeout(ws_close=5)`，网络差时每个房间退出都要等满 5 秒，且 float 写法已 deprecated
+  - 正确写法是显式传 `ClientWSTimeout(ws_close=1)`；接收超时由 `_receive()` 自己传 `timeout`，不受影响
 
 ### 前端
 
@@ -254,11 +302,31 @@ RecordTaskManager
 - **`Nullable<T>` 是字段级映射**（`{ [K in keyof T]: T[K] | null }`），不是整体 nullable。给标量加 null 用 `number | null`，别写 `Nullable<number>`。此外 `Nullable<Pick<T, ...>>` 也可用来从宽模型里裁出窄形状（对应后端"收窄输入模型"的写法）
 - **Annotated FormControl 布局**：`nz-form-item` 里 `nz-form-label` + `nz-form-control` 的组合受 `settings/shared/styles/_setting.scss` 控制；`.setting-value` 靠 `margin-left: auto` 右对齐
 
-### 验证手段
+## 测试指南
 
-- **隔离验证**：跑真实代码做验证时，建议用独立 venv + `PYTHONPATH` 指向本仓库 `src/`，避免污染开发环境。注意某些工具链下 **stdout/stderr 不被捕获**，脚本结果宜写文件再读回
-- **mock 位置**：`unittest.mock.patch` 要打在**函数被定义的地方**，不是被使用的地方。例如 `setting_manager._check_cookie_login_info` 内写的是 `from ..bili.helpers import get_nav`，则应 patch `blrec.bili.helpers.get_nav`
+### 现状
+- **后端没有常驻测试套件**：版本库不含后端测试源码（`tests/` 未提交），`pyproject.toml` 的 `dev` 依赖里也没有 pytest。验证靠临时脚本，统一放 `tmp/`（只放 `tmp/` 下才能被 `.gitignore` 忽略），产物写新文件、不覆盖原数据
+- **前端** `webapp/` 只有 Angular 脚手架生成的 `*.spec.ts`，`npm test` 即 `ng test`（Karma）
+
+### 静态检查（改完必跑）
+- Python 语法：`python -m py_compile src/blrec/<path>.py`；开发工具没装时按 Black（88 列、skip-string-normalization）与 isort 人工核对格式
+- 前端类型：`cd webapp && node node_modules/typescript/lib/tsc.js --noEmit -p tsconfig.app.json`
+- **Angular 模板**：`tsc` 不检查模板绑定，改 `.html` 后必须用 `ngc` 静态覆盖一遍（命令与产物位置见 Common Gotchas「前端」第 1 条）
+
+### 后端脚本验证
+- **隔离验证**：跑真实代码做验证时，用独立 venv + `PYTHONPATH` 指向本仓库 `src/`，别往开发环境装包。某些工具链下 **stdout/stderr 不被捕获**，脚本结果宜写文件再读回
+- **导入顺序**：脚本里先 `import blrec.setting`，再 `import blrec.core.*`，否则触发循环导入（见 Common Gotchas）
 - **不要在一个事件循环里反复 `asyncio.run()`**：循环内多次创建/销毁事件循环会在几百次后硬崩。应写成一个 `async def main()`，在单次 `asyncio.run(main())` 里跑完所有用例
+- **mock 位置**：`unittest.mock.patch` 要打在**函数被定义的地方**，不是被使用的地方。例如 `setting_manager._check_cookie_login_info` 内写的是 `from ..bili.helpers import get_nav`，则应 patch `blrec.bili.helpers.get_nav`
+- **纯逻辑改动**（`RecordingLagMonitor`、清理策略、统计口径等）：直接构造对象并注入假 provider（`rate_provider` / `bytes_provider`），或喂合成的 item / tag 序列；比搭真实流快且能精确控制断流时序。`RecordingLagMonitor` 的 `lag_threshold` / `repeat_interval` 等阈值可构造时调小以提高灵敏度
+- **耗时命令**（真实录制、编译、安装依赖）先问用户是否由用户自己跑
+
+### 真实流与端到端验证
+- **取流**：`getRoomPlayInfo`（`protocol=0,1`、`format=0,1,2`、`codec=0,1`）取 `http_stream/flv/avc`、`http_hls/fmp4/avc`；可用档位看 `current_qn` / `accept_qn`（blrec 会按 `accept_qn` 回退）
+- **时间戳口径**：B 站直播 FLV 的 tag 时间戳是**绝对媒体时间**（每条连接起点都不为 0 且各不相同），不能当墙钟；`correct()` 以每条连接首个 data tag 归零，`Prober` / `Analyser` 依赖 `streams[0]` 为视频流
+- **HLS**：`http_hls/fmp4/avc` 段名为纯数字、`EXTINF` 的 title 是十六进制长度 + CRC，符合 `SegmentFetcher` 与 `sequence_number_of()` 的假设；`EXT-X-MAP` 初始化段要和分片一起喂 `ffprobe`，`tfdt` 同样是绝对时间；**`ts` 格式不兼容现有代码**（段名非纯数字），HLS 录制器固定请求 `fmp4`
+- **断流注入**：真实服务器不能按需断流。要测「源头断流」就在本地起 HTTP 中继转发真实 CDN 数据，在要断的位置暂停转发再恢复（FLV 恢复后时间戳连续，与源头停滞一致）；HLS 播放列表是 3 段滑动窗口（约 10–15s），暂停过久旧段被淘汰会丢段，与源头停滞表现不同，只适合测正常录制或短停
+- **本地夹具**：用系统 `ffmpeg` 生成；`testsrc` 太易压缩（即使 `-qp 0` 也只有几百 kbps），要造高码率样本用噪声源 `nullsrc + geq=random(...)`；`ffprobe` 单次解析约 0.6s，别对一大批文件逐个探测
 
 ## Build & Release
 
