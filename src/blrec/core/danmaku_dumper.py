@@ -2,7 +2,6 @@ import asyncio
 import html
 from contextlib import suppress
 from decimal import Decimal
-from threading import Lock
 from typing import Iterator, List, Optional
 
 from loguru import logger
@@ -81,7 +80,7 @@ class DanmakuDumper(
         self.record_guard_buy = record_guard_buy
         self.record_super_chat = record_super_chat
 
-        self._lock: Lock = Lock()
+        self._lock = asyncio.Lock()
         self._path: Optional[str] = None
         self._files: List[str] = []
         self._statistics = Statistics(interval=60)
@@ -134,7 +133,7 @@ class DanmakuDumper(
     async def on_video_file_created(
         self, video_path: str, record_start_time: int
     ) -> None:
-        with self._lock:
+        async with self._lock:
             self._delta: float = 0
             self._record_start_time: int = record_start_time
             self._stream_recording_interrupted: bool = False
@@ -144,7 +143,7 @@ class DanmakuDumper(
             self._start_dumping()
 
     async def on_video_file_completed(self, video_path: str) -> None:
-        with self._lock:
+        async with self._lock:
             await self._stop_dumping()
             self._path = None
 

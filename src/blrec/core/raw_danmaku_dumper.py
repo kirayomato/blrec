@@ -1,7 +1,6 @@
 import asyncio
 import json
 from contextlib import suppress
-from threading import Lock
 from typing import Optional
 
 import aiofiles
@@ -46,7 +45,7 @@ class RawDanmakuDumper(
         self._logger = logger.bind(**self._logger_context)
         self._stream_recorder = stream_recorder
         self._receiver = danmaku_receiver
-        self._lock: Lock = Lock()
+        self._lock = asyncio.Lock()
 
     def _do_enable(self) -> None:
         self._stream_recorder.add_listener(self)
@@ -65,13 +64,13 @@ class RawDanmakuDumper(
     async def on_video_file_created(
         self, video_path: str, record_start_time: int
     ) -> None:
-        with self._lock:
+        async with self._lock:
             self._path = raw_danmaku_path(video_path)
             await self._stop_dumping()
             self._start_dumping()
 
     async def on_video_file_completed(self, video_path: str) -> None:
-        with self._lock:
+        async with self._lock:
             await self._stop_dumping()
 
     def _start_dumping(self) -> None:
