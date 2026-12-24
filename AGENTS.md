@@ -151,6 +151,11 @@ npm test         # 单元测试
   - FLV：相邻两次更新间隔 ≥ `gap_min_duration`（10s）时判定长空档。若上次空档结束到本次空档开始（不含本次空档墙钟）的媒体流速（媒体推进 / 墙钟）≥ `gap_media_flow_ratio`（0.8，首次空档直接满足），把空档中未被媒体推进覆盖的墙钟（`wall_delta - 本次恢复媒体推进`）计入 `_stalled_wall` 免除，并在空档后 `gap_min_duration` 冷却期内抑制通知/重拉（防恢复 burst/GATHER 批量吐 tag 尖峰）
   - 反向情形：媒体流速持续低于 0.8（本地链路持续慢而非源头断流）则本次不免除且不刷新冷却时间，`gap_cooling` 自然过期后正常告警/重拉（不用间隔平均字节速率判空档，避免恢复首帧/GATHER 预下载字节混入分子导致漏扣形成永久 lag 台阶）
 - **其它**：`media` 回退时平移 `_media_base` 锚点保持 lag 连续、不中断采样；`stop()` 在锁内取局部 `stop_event`
+- **断流/重连对统计的影响**
+  - 仅 `_on_start` / `_on_stop` 调 `reset()`（lag 归 0，`_last_restart_wall` 保留以维持 600s 重启节流）；透明重连（parser retry / `RequestExceptionHandler` / `ConnectionErrorHandler` 重订阅上游）和 `ExceptionHandler` 全链重订阅都不清空 monitor 状态
+    - 异常重订阅只经 `dispose()` 清 `_last_ts`，新连接 `media` 从低位开始，靠 `_update` 的 `_media_base` 平移保持连续
+  - FLV 断流期间无 tick，lag 冻结；恢复后首个 tag 的 `wall_delta` 一次包含整段断流墙钟。`< gap_min_duration`（10s）的短断流不触发豁免，断流时长沉淀为 lag 台阶（下载速率正常时不通知/不重拉，但 `rec_lag` 虚高，直到后续长空档豁免截断或 stop/start 清零）
+  - HLS 由 `_tick` 采样：断流 2s 进入抑制、8s 确认 stalled 并追溯扣除，恢复补扣；`< 2s` 断流照常计 lag
 
 ### 组件关系
 
@@ -294,6 +299,10 @@ RecordTaskManager
   - FLV 的 EOF/`FlvDataError` 在 `StreamParser._before_retry` 里轮换，不经过上面两个异常处理器，新增错误类型时记得在那儿也接一份
 - **aiohttp `ws_connect(timeout=...)` 控制的是 close 握手等待，不是连接超时**：`DanmakuClient._disconnect()` 调 `ws.close()` 时会等服务端回 CLOSE 帧，`ws_connect(timeout=5)` 在 aiohttp 里被解释成 `ClientWSTimeout(ws_close=5)`，网络差时每个房间退出都要等满 5 秒，且 float 写法已 deprecated
   - 正确写法是显式传 `ClientWSTimeout(ws_close=1)`；接收超时由 `_receive()` 自己传 `timeout`，不受影响
+- **断流重连的异常层级决定是否切新文件**：`ConnectionErrorHandler` 只接物理连接错误（`aiohttp.ClientConnectionError` / `requests.ConnectionError`），等待 `disconnection_timeout`（默认 600s）后 `completed` 停止录制
+  - 读超时（`ReadTimeoutError`，连接还在但无数据）不匹配，落到 `RequestExceptionHandler` 重试并 `rotate_routes()`，不受 `disconnection_timeout` 约束
+  - 正常重连由 `concat` 拦截新 `FlvHeader` 合并进原文件；切新文件的途径：最外层 `ExceptionHandler` 全链重订阅（`fix` 的 `delta < -10000` 抛 `EOFError`、非 `ENOSPC` 写盘错误等，重建 `Dumper`）、sequence header 变化触发 `concat` CANCEL 透传 `FlvHeader`、`RecordingLagMonitor` 触发的重启、直播 stop/start
+  - `sort.py::push_gop_tags` 下发前把 `gop_tags` 摘到局部并立即清空；数据丢失跳变触发 `EOFError` 中断时不会残留旧 GOP，避免下次 `FlvHeader` / `avc_end_sequence` 重放导致无限重连（回归见 `tests/lag_runtime/check_sort_no_replay.py`）
 
 ### 前端
 
@@ -305,7 +314,7 @@ RecordTaskManager
 ## 测试指南
 
 ### 现状
-- **后端没有常驻测试套件**：版本库不含后端测试源码（`tests/` 未提交），`pyproject.toml` 的 `dev` 依赖里也没有 pytest。验证靠临时脚本，统一放 `tmp/`（只放 `tmp/` 下才能被 `.gitignore` 忽略），产物写新文件、不覆盖原数据
+- **后端没有常驻测试套件**：版本库不含 pytest 类后端测试（`pyproject.toml` 的 `dev` 依赖里也没有 pytest）。可复用的手工测试/回归脚本在 `tests/lag_runtime/`（`run_`/`check_` 前缀，不会被 pytest 自动收集）；一次性验证脚本放 `tmp/`（被 `.gitignore` 忽略）。产物写新文件、不覆盖原数据
 - **前端** `webapp/` 只有 Angular 脚手架生成的 `*.spec.ts`，`npm test` 即 `ng test`（Karma）
 
 ### 静态检查（改完必跑）
@@ -327,6 +336,17 @@ RecordTaskManager
 - **HLS**：`http_hls/fmp4/avc` 段名为纯数字、`EXTINF` 的 title 是十六进制长度 + CRC，符合 `SegmentFetcher` 与 `sequence_number_of()` 的假设；`EXT-X-MAP` 初始化段要和分片一起喂 `ffprobe`，`tfdt` 同样是绝对时间；**`ts` 格式不兼容现有代码**（段名非纯数字），HLS 录制器固定请求 `fmp4`
 - **断流注入**：真实服务器不能按需断流。要测「源头断流」就在本地起 HTTP 中继转发真实 CDN 数据，在要断的位置暂停转发再恢复（FLV 恢复后时间戳连续，与源头停滞一致）；HLS 播放列表是 3 段滑动窗口（约 10–15s），暂停过久旧段被淘汰会丢段，与源头停滞表现不同，只适合测正常录制或短停
 - **本地夹具**：用系统 `ffmpeg` 生成；`testsrc` 太易压缩（即使 `-qp 0` 也只有几百 kbps），要造高码率样本用噪声源 `nullsrc + geq=random(...)`；`ffprobe` 单次解析约 0.6s，别对一大批文件逐个探测
+
+### 断流与延迟测试脚本（`tests/lag_runtime/`）
+- 前提：`blrec` 可导入（editable 安装或 `PYTHONPATH=src`）；`ffmpeg` / `ffprobe` 在 `PATH`（可用 `FFMPEG` / `FFPROBE` 指定路径）；脚本产物写 `tmp/lag_runtime/`
+- `make_flv_fixture.py`：用 ffmpeg 生成 `tmp/lag_runtime/live_fixture.flv`（45s、320x240@10fps H.264 + AAC、2s GOP）；输出已存在时拒绝覆盖，加 `--force` 才重写
+- `run_flv_recording_test.py`：本地 HTTP 服务按媒体时间实时发送夹具，在 9s / 20s / 31s 各暂停 11s，驱动真实 `FLVStreamRecorderImpl`；耗时约 82s，需先生成夹具
+- `run_relay_live_test.py <throttle|stall|drop> [seconds]`：本地中继转发真实直播间 FLV，`LAG_TEST_ROOM` 选房间（默认 1986461465）
+  - `throttle` 按 45KB/s 固定速率转发；`stall` 在 12–23s、28–39s 暂停转发（上游仍读入、恢复 burst、时间戳连续）；`drop` 在暂停期按 FLV tag 边界丢弃字节（恢复跳过中间内容、时间戳前跳，仅作用于首个连接）
+  - 结果与日志写 `tmp/lag_runtime/relay_<mode>*`
+- `check_sort_no_replay.py [conn1.flv conn2.flv]`：离线回归 `sort()` 的 GOP 缓冲清理。默认用夹具构造前跳 12s 的两段（首段到 8s，第二段 0–25s 整体平移 20s）喂给 `flv_ops.process(sort_tags=True)`，断言 `fix` 只抛 1 次 `EOFError` 且带新 `FlvHeader` 重试后仍有输出；传两个真实抓包文件时用真实数据
+- 测试参数缩放：脚本把 `lag_threshold` / `rate_gap_duration` 调为 10s、`repeat_interval` 调为 30s、`read_timeout` 设 60（大于模拟暂停 11s，因此不会触发读超时重连）；`RecordingLagMonitor` 默认阈值 60s / 600s 不变
+- 坑：中转取上游必须探测可用 host 并在失败时重拉播放地址（首轮 `getRoomPlayInfo` 可能返回 TLS 不可达的 gotcha 主机）；`stall` / `drop` 要把暂停计划传进中转，漏传会静默不注入断流；夹具重连总是从 ts=0 重放，不会触发 `fix` 的 `delta < -10000`，不能用来验证「恢复丢内容」的跳变路径，必须用真实流或带前跳时间戳的输入
 
 ## Build & Release
 
