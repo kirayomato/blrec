@@ -1,5 +1,5 @@
+import asyncio
 from enum import Enum
-from threading import Lock
 from typing import Set
 
 import aiofiles
@@ -54,7 +54,7 @@ class CoverDownloader(
         self._logger = logger.bind(**self._logger_context)
         self._live = live
         self._stream_recorder = stream_recorder
-        self._lock: Lock = Lock()
+        self._lock = asyncio.Lock()
         self._sha1_set: Set[str] = set()
         self.save_cover = save_cover
         self.cover_save_strategy = cover_save_strategy
@@ -69,7 +69,7 @@ class CoverDownloader(
         self._logger.debug('Disabled cover downloader')
 
     async def on_video_file_completed(self, video_path: str) -> None:
-        with self._lock:
+        async with self._lock:
             if not self.save_cover:
                 return
             await self._save_cover(video_path)
