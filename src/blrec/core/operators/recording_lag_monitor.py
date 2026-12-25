@@ -89,9 +89,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     采样判定并追溯扣除确认前的枯竭段墙钟，候选期即抑制通知与重拉，恢复时
     补扣最后一次采样到恢复间未被媒体推进覆盖的墙钟；
     FLV 不用定时器，只在 tag 到达时更新，相邻更新间隔达 gap_min_duration 的
-    空档若属于断流恢复（上次空档结束到本次空档开始、不含本次空档墙钟的
-    媒体流速 ≥ gap_media_flow_ratio）则扣除空档中未被媒体推进覆盖的墙钟并在
-    冷却期内抑制通知与重拉，持续低流速则照常计 lag。
+    空档按期间下载字节判定：几乎无字节增量视作源头断流，扣除空档中未被媒体
+    推进覆盖的墙钟并在冷却期内抑制通知与重拉；仍在收字节则照常计 lag。
     """
 
     def __init__(
@@ -117,7 +116,6 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         stall_media_ratio: float = 0.5,
         stall_low_byte_rate: float = 10240.0,
         gap_min_duration: float = 10.0,
-        gap_media_flow_ratio: float = 0.8,
     ) -> None:
         super().__init__()
         self._room_id = room_id
@@ -132,7 +130,6 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._stall_media_ratio = stall_media_ratio
         self._stall_low_byte_rate = stall_low_byte_rate
         self._gap_min_duration = gap_min_duration
-        self._gap_media_flow_ratio = gap_media_flow_ratio
         self._lag_threshold = lag_threshold
         self._interval = interval
         self._repeat_interval = repeat_interval
@@ -174,8 +171,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._stalled: bool = False
         self._last_media: Optional[float] = None
         self._last_gap_wall: Optional[float] = None
-        self._last_gap_check_wall: Optional[float] = None
-        self._last_gap_check_media: float = 0.0
+        self._last_update_bytes: Optional[int] = None
 
     @property
     def lag(self) -> float:
@@ -205,8 +201,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._stalled = False
             self._last_media = None
             self._last_gap_wall = None
-            self._last_gap_check_wall = None
-            self._last_gap_check_media = 0.0
+            self._last_update_bytes = None
             self._last_ts = None
             self._last_log_wall = None
             self._last_notify_wall = None
@@ -471,23 +466,16 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             suppressing = False
             gap_cooling = False
             if self._duration_provider is None:
-                # FLV：无定时器，长空档先按上次空档结束到本次空档开始的
-                # 媒体流速判定是否源头断流（分母不含本次空档自身墙钟）。
-                # 不用间隔平均字节速率（恢复首帧/GATHER 预下载字节混入会漏判）：
-                # 断流后正常恢复时媒体流速接近 1，持续链路慢时流速持续偏低。
+                # FLV：无定时器，按空档期间的下载字节判定是慢链路还是源头断流；
+                # tag 经 GOP 排序后成批输出，输出间隔测不到真实链路速度。
                 if wall_delta >= self._gap_min_duration:
                     forgive_gap = True
-                    if self._last_gap_check_wall is not None:
-                        active_span = now - wall_delta - self._last_gap_check_wall
-                        if active_span > 0:
-                            media_flow = (
-                                prev_media - self._last_gap_check_media
-                            ) / active_span
-                            forgive_gap = media_flow >= self._gap_media_flow_ratio
-                        else:
-                            forgive_gap = False
-                    self._last_gap_check_wall = now
-                    self._last_gap_check_media = media
+                    if self._last_update_bytes is not None:
+                        bytes_delta = bytes_total - self._last_update_bytes
+                        if bytes_delta >= 0:
+                            forgive_gap = (
+                                bytes_delta < self._stall_low_byte_rate * wall_delta
+                            )
                     if forgive_gap:
                         # 只扣空档中未被媒体推进覆盖的墙钟，避免时间戳跳变倒扣历史 lag
                         self._stalled_wall += max(wall_delta - media_delta, 0.0)
@@ -521,6 +509,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
                         f'(room {self._room_id})'
                     )
 
+            self._last_update_bytes = bytes_total
             hold = self._stalled or suppressing or gap_cooling
             elapsed = now - self._start_wall - self._stalled_wall
             media_span = media - self._media_base
