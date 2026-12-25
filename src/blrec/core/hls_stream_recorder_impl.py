@@ -81,6 +81,7 @@ class HLSStreamRecorderImpl(StreamRecorderImpl):
             lambda: self._dl_statistics.rate,
             user_name_provider=lambda: live.user_info.name,
             bytes_provider=lambda: self._dl_statistics.count,
+            fetching_provider=lambda: self._segment_fetcher.fetching,
         )
         self._lag_monitor.attach(
             self._playlist_dumper.duration_updated,

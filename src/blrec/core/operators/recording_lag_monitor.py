@@ -87,7 +87,9 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     源头供流枯竭期间挂起 lag 计时：HLS 按连续低字节段（字节速率低于
     stall_low_byte_rate 且媒体推进 / 墙钟低于 stall_media_ratio）由 _tick
     采样判定并追溯扣除确认前的枯竭段墙钟，候选期即抑制通知与重拉，恢复时
-    补扣最后一次采样到恢复间未被媒体推进覆盖的墙钟；
+    补扣最后一次采样到恢复间未被媒体推进覆盖的墙钟；分片在途
+    （fetching_provider）期间不判定停滞也不进候选抑制，慢分片下载时
+    字节和媒体同样不推进，但那是链路在传数据而非源头枯竭；
     FLV 不用定时器，只在 tag 到达时更新，相邻更新间隔达 gap_min_duration 的
     空档按期间下载字节判定：几乎无字节增量视作源头断流，扣除空档中未被媒体
     推进覆盖的墙钟并在冷却期内抑制通知与重拉；仍在收字节则照常计 lag。
@@ -100,6 +102,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         *,
         user_name_provider: Optional[Callable[[], str]] = None,
         bytes_provider: Optional[Callable[[], int]] = None,
+        fetching_provider: Optional[Callable[[], bool]] = None,
         lag_threshold: float = 60.0,
         interval: float = 60.0,
         repeat_interval: float = 600.0,
@@ -122,6 +125,7 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._rate_provider = rate_provider
         self._user_name_provider = user_name_provider
         self._bytes_provider = bytes_provider
+        self._fetching_provider = fetching_provider
         self._media_rate_window = media_rate_window
         self._media_rate_min_span = media_rate_min_span
         self._rate_sample_interval = rate_sample_interval
@@ -486,10 +490,15 @@ class RecordingLagMonitor(AsyncCooperationMixin):
                 )
                 stalled = False
             else:
-                # HLS：定时采样判定枯竭段，确认时追溯扣除候选期墙钟
-                stalled, suppressing, low_since = self._update_stall(
-                    now, bytes_total, media, self._stall_low_byte_rate
-                )
+                # HLS：定时采样判定枯竭段，确认时追溯扣除候选期墙钟；
+                # 分片在途时字节和媒体都不推进，不能据此判作源头停滞
+                if self._fetching_provider is not None and self._fetching_provider():
+                    stalled, suppressing, low_since = False, False, now
+                    self._stall_samples.clear()
+                else:
+                    stalled, suppressing, low_since = self._update_stall(
+                        now, bytes_total, media, self._stall_low_byte_rate
+                    )
                 if stalled:
                     if self._stalled:
                         self._stalled_wall += max(wall_delta - media_delta, 0.0)

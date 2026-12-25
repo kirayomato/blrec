@@ -147,7 +147,7 @@ npm test         # 单元测试
   - lag 达到阈值且窗口平均下载速率连续 60s 低于 0.8 倍媒体码率时触发。窗口平均下载速率与 `media_rate` 同为 60s 窗口的下载字节 / 墙钟（避免 HLS 整分片脉冲入账导致瞬时 `dl_rate` 归 0 误判）；窗口墙钟不足 `media_rate_min_span` 或无 `bytes_provider` 时回退 `dl_rate`
   - 兜底：lag 达到两倍阈值（120s）且窗口平均下载速率未高于 0.95 倍媒体码率时触发
 - **源头供流枯竭豁免**：按固定低字节阈值 `stall_low_byte_rate`（10 KB/s，连续区间字节速率低于该值；健康慢链路每秒仍有几十 KB 流量，不满足该阈值）
-  - HLS：连续低字节段（且段内媒体推进 / 墙钟 < `stall_media_ratio`）持续 `stall_suppress_duration`（2s）进入候选抑制，持续 `stall_duration`（8s）确认停滞；按 `_wall_credited_until` 水位线把候选段墙钟追溯补进 `_stalled_wall` 从 lag 扣除（lag 回落到枯竭段起点水平并挂起）；恢复供流立即退出并补扣最后一次采样到恢复间未被媒体推进覆盖的墙钟，仅打本地 `logger.info`
+  - HLS：连续低字节段（且段内媒体推进 / 墙钟 < `stall_media_ratio`）持续 `stall_suppress_duration`（2s）进入候选抑制，持续 `stall_duration`（8s）确认停滞；`fetching_provider` 报分片在途（`SegmentFetcher.fetching`）时跳过停滞判定与候选抑制并清空低字节样本（慢分片下载期间字节与媒体同样不推进，属链路在传而非源头枯竭）；按 `_wall_credited_until` 水位线把候选段墙钟追溯补进 `_stalled_wall` 从 lag 扣除（lag 回落到枯竭段起点水平并挂起）；恢复供流立即退出并补扣最后一次采样到恢复间未被媒体推进覆盖的墙钟，仅打本地 `logger.info`
   - FLV：相邻两次更新间隔 ≥ `gap_min_duration`（10s）时判定长空档，按空档期间的下载字节（`bytes_provider` 与上次更新时的差值，首次空档或无基线直接满足）判定：低于 `stall_low_byte_rate * 墙钟` 视作源头断流，把空档中未被媒体推进覆盖的墙钟（`wall_delta - 本次恢复媒体推进`）计入 `_stalled_wall` 免除，并在空档后 `gap_min_duration` 冷却期内抑制通知/重拉；仍在收字节则是慢链路，不免除且不刷新冷却时间，正常告警/重拉。不用 tag 输出间隔估媒体流速：tag 经 GOP 排序后成批输出，该窗口接近 0，慢链路会被误判为断流而全部豁免
 - **HLS 流形态实测**：见 `docs/bilibili-live-hls-stream-shape.md`。真实流以 1s 分片为主（约 20% 为 0.16s 碎片段），健康网络单段下载 p99 0.43s、相邻完成间隔 p99 0.94s；HLS 停滞确认要求完成间隔约 8–13s，即吞吐掉到流码率 10–15% 或单段进重试循环才触发
 - **其它**：`media` 回退时平移 `_media_base` 锚点保持 lag 连续、不中断采样；`stop()` 在锁内取局部 `stop_event`
