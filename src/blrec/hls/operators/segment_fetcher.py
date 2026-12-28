@@ -61,6 +61,11 @@ class SegmentFetcher:
         self._live = live
         self._session = session
         self._stream_url_resolver = stream_url_resolver
+        self._fetching = False
+
+    @property
+    def fetching(self) -> bool:
+        return self._fetching
 
     def __call__(
         self, source: Observable[m3u8.Segment]
@@ -87,6 +92,7 @@ class SegmentFetcher:
                 nonlocal attempts, last_segment
                 url: str = ''
 
+                self._fetching = True
                 try:
                     if hasattr(seg, 'init_section') and (
                         (
@@ -143,6 +149,7 @@ class SegmentFetcher:
                     else:
                         raise SegmentDataCorrupted(url)
                 except Exception as exc:
+                    self._fetching = False
                     logger.warning(
                         'Failed to fetch segment: {}\n{}', url, format_exception(exc)
                     )
@@ -151,8 +158,11 @@ class SegmentFetcher:
                         attempts = 0
                         observer.on_error(FetchSegmentError(exc))
                 else:
+                    self._fetching = False
                     observer.on_next(SegmentData(segment=seg, payload=data))
                     attempts = 0
+                finally:
+                    self._fetching = False
 
             def dispose() -> None:
                 nonlocal disposed
