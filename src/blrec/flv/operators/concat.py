@@ -12,6 +12,7 @@ from typing_extensions import TypeGuard
 from ...utils.hash import cksum
 from ..common import (
     create_script_tag,
+    has_the_same_decoder_config,
     is_audio_sequence_header,
     is_metadata_tag,
     is_script_tag,
@@ -125,17 +126,15 @@ def concat(
                 nonlocal action
                 nonlocal last_audio_sequence_header, last_video_sequence_header
                 if is_audio_sequence_header(tag):
-                    if last_audio_sequence_header is None:
-                        logger.debug(
-                            'Cancel concat due to no last audio sequence header'
+                    if last_audio_sequence_header is not None and (
+                        not has_the_same_decoder_config(
+                            tag, last_audio_sequence_header
                         )
+                    ):
                         action = ACTION.CANCEL
-                    else:
-                        if not tag.is_the_same_as(last_audio_sequence_header):
-                            action = ACTION.CANCEL
-                            logger.debug(
-                                'Cancel concat due to audio sequence header changed'
-                            )
+                        logger.debug(
+                            'Cancel concat due to audio sequence header changed'
+                        )
                     last_audio_sequence_header = tag
                 elif is_video_sequence_header(tag):
                     if last_video_sequence_header is None:
@@ -144,7 +143,9 @@ def concat(
                         )
                         action = ACTION.CANCEL
                     else:
-                        if not tag.is_the_same_as(last_video_sequence_header):
+                        if not has_the_same_decoder_config(
+                            tag, last_video_sequence_header
+                        ):
                             action = ACTION.CANCEL
                             logger.debug(
                                 'Cancel concat due to video sequence header changed'

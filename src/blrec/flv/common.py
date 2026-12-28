@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Iterator, Mapping, Optional, Union
+from typing import Any, Dict, Iterable, Iterator, Mapping, Optional, Tuple, Union
 
 import attr
+from bitarray import bitarray
+from bitarray.util import ba2int
 from typing_extensions import TypeGuard
 
 from . import scriptdata
-from .avc import extract_resolution
+from .avc import AVCSequenceHeaderParser, extract_resolution
+from .bits_io import BitsReader
 from .io import FlvReader
 from .io_protocols import RandomIO
 from .models import (
@@ -158,6 +161,80 @@ def is_audio_sequence_header(tag: FlvTag) -> TypeGuard[AudioTag]:
 
 def is_video_sequence_header(tag: FlvTag) -> TypeGuard[VideoTag]:
     return is_video_tag(tag) and tag.is_avc_header()
+
+
+_AVC_SEQUENCE_HEADER_PARSER = AVCSequenceHeaderParser()
+_AAC_SAMPLING_FREQUENCIES = (
+    96000,
+    88200,
+    64000,
+    48000,
+    44100,
+    32000,
+    24000,
+    22050,
+    16000,
+    12000,
+    11025,
+    8000,
+    7350,
+)
+
+
+def _parse_audio_core_config(data: bytes) -> Tuple[int, int, int, int]:
+    """解析 AudioSpecificConfig 中影响解码的核心字段。"""
+    bits = bitarray(endian='big')
+    bits.frombytes(data)
+    reader = BitsReader(bits)
+
+    def read(n: int) -> int:
+        chunk = reader.read_bits(n)
+        if len(chunk) != n:
+            raise ValueError('unexpected end of audio specific config')
+        return ba2int(chunk)
+
+    audio_object_type = read(5)
+    if audio_object_type == 31:
+        audio_object_type = 32 + read(6)
+    if audio_object_type not in (1, 2, 3, 4):
+        raise ValueError(f'unsupported audio object type: {audio_object_type}')
+    sampling_frequency_index = read(4)
+    if sampling_frequency_index == 15:
+        sampling_frequency = read(24)
+    elif sampling_frequency_index < len(_AAC_SAMPLING_FREQUENCIES):
+        sampling_frequency = _AAC_SAMPLING_FREQUENCIES[sampling_frequency_index]
+    else:
+        raise ValueError(
+            f'invalid sampling frequency index: {sampling_frequency_index}'
+        )
+    channel_configuration = read(4)
+    frame_length_flag = read(1)
+    return (
+        audio_object_type,
+        sampling_frequency,
+        channel_configuration,
+        frame_length_flag,
+    )
+
+
+def has_the_same_decoder_config(tag: FlvTag, another: FlvTag) -> bool:
+    """判断两个序列头的解码配置是否等价，忽略封装层的附加数据。"""
+    if is_video_sequence_header(tag) and is_video_sequence_header(another):
+        if tag.codec_id == another.codec_id == CodecID.AVC:
+            try:
+                return _AVC_SEQUENCE_HEADER_PARSER.parse(
+                    tag.body
+                ) == _AVC_SEQUENCE_HEADER_PARSER.parse(another.body)
+            except Exception:
+                pass
+    elif is_audio_sequence_header(tag) and is_audio_sequence_header(another):
+        try:
+            return _parse_audio_core_config(tag.body) == _parse_audio_core_config(
+                another.body
+            )
+        except Exception:
+            pass
+    return tag.is_the_same_as(another)
 
 
 def is_video_nalu_keyframe(tag: FlvTag) -> TypeGuard[VideoTag]:

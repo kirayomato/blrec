@@ -5,6 +5,7 @@ from reactivex import Observable, abc
 from reactivex.disposable import CompositeDisposable, Disposable, SerialDisposable
 
 from ..common import (
+    has_the_same_decoder_config,
     is_audio_sequence_header,
     is_metadata_tag,
     is_video_sequence_header,
@@ -77,7 +78,9 @@ def split() -> Callable[[FLVStream], FLVStream]:
                 elif is_audio_sequence_header(tag):
                     logger.debug(f'Audio sequence header: {tag}')
                     if last_audio_sequence_header is not None:
-                        if not tag.is_the_same_as(last_audio_sequence_header):
+                        if not has_the_same_decoder_config(
+                            tag, last_audio_sequence_header
+                        ):
                             logger.warning('Audio parameters changed')
                             changed = True
                         last_audio_sequence_header = tag
@@ -86,7 +89,9 @@ def split() -> Callable[[FLVStream], FLVStream]:
                 elif is_video_sequence_header(tag):
                     logger.debug(f'Video sequence header: {tag}')
                     if last_video_sequence_header is not None:
-                        if not tag.is_the_same_as(last_video_sequence_header):
+                        if not has_the_same_decoder_config(
+                            tag, last_video_sequence_header
+                        ):
                             logger.warning('Video parameters changed')
                             changed = True
                         last_video_sequence_header = tag
