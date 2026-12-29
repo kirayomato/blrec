@@ -41,6 +41,7 @@ export class TaskDetailComponent implements OnInit, OnDestroy {
   private readonly onVisibilityChange = (): void => {
     if (document.visibilityState === 'visible') {
       this.syncData();
+      this.syncHistory();
     } else {
       this.desyncData();
     }

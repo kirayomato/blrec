@@ -16,7 +16,7 @@ interface ChartDataItem {
   value: [string, number];
 }
 
-const CHART_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const CHART_SAMPLE_INTERVAL_MS = 10 * 1000;
 
 const LAG_THRESHOLD_MARK_LINES: any[] = [
   { name: '预警', yAxis: 10 },
@@ -43,6 +43,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
   private chartData: ChartDataItem[] = [];
   private mediaRateChartData: ChartDataItem[] = [];
   private lagChartData: ChartDataItem[] = [];
+  private lastSampleMs = 0;
 
   constructor(private changeDetector: ChangeDetectorRef) {
     this.initChartOptions();
@@ -56,36 +57,36 @@ export class TaskRecordingDetailComponent implements OnChanges {
       this.history = [];
     }
     if (this.taskStatus.running_status === RunningStatus.RECORDING) {
-      this.updateChartOptions();
-      this.updateLagChartOptions();
+      const now = Date.now();
+      if (now - this.lastSampleMs >= CHART_SAMPLE_INTERVAL_MS) {
+        this.lastSampleMs = now;
+        this.updateChartOptions();
+        this.updateLagChartOptions();
+      }
     }
   }
 
   private loadHistory(history: TaskStatusHistory[]): void {
-    const now = Date.now();
-    const items = history
-      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
-      .map(
-        (h): ChartDataItem => ({
-          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
-            hour12: false,
-          }),
-          value: [new Date(h.timestamp * 1000).toISOString(), h.rec_rate],
-        })
-      );
-    const mediaRateItems = history
-      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
-      .map(
-        (h): ChartDataItem => ({
-          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
-            hour12: false,
-          }),
-          value: [new Date(h.timestamp * 1000).toISOString(), h.media_rate],
-        })
-      );
+    const items = history.map(
+      (h): ChartDataItem => ({
+        name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+          hour12: false,
+        }),
+        value: [new Date(h.timestamp * 1000).toISOString(), h.rec_rate],
+      })
+    );
+    const mediaRateItems = history.map(
+      (h): ChartDataItem => ({
+        name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+          hour12: false,
+        }),
+        value: [new Date(h.timestamp * 1000).toISOString(), h.media_rate],
+      })
+    );
     if (items.length > 0) {
       this.chartData = items;
       this.mediaRateChartData = mediaRateItems;
+      this.lastSampleMs = history[history.length - 1].timestamp * 1000;
       this.updatedChartOptions = {
         series: [
           { data: this.chartData },
@@ -94,16 +95,14 @@ export class TaskRecordingDetailComponent implements OnChanges {
       };
     }
 
-    const lagItems = history
-      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
-      .map(
-        (h): ChartDataItem => ({
-          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
-            hour12: false,
-          }),
-          value: [new Date(h.timestamp * 1000).toISOString(), h.rec_lag],
-        })
-      );
+    const lagItems = history.map(
+      (h): ChartDataItem => ({
+        name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+          hour12: false,
+        }),
+        value: [new Date(h.timestamp * 1000).toISOString(), h.rec_lag],
+      })
+    );
     if (lagItems.length > 0) {
       this.lagChartData = lagItems;
       this.updatedLagChartOptions = {
@@ -120,18 +119,6 @@ export class TaskRecordingDetailComponent implements OnChanges {
   }
 
   private initChartOptions(): void {
-    const timestamp = Date.now();
-
-    for (let i = 60 - 1; i >= 0; i--) {
-      const date = new Date(timestamp - i * 1000);
-      const item: ChartDataItem = {
-        name: date.toLocaleString('zh-CN', { hour12: false }),
-        value: [date.toISOString(), 0],
-      };
-      this.chartData.push(item);
-      this.mediaRateChartData.push({ ...item });
-    }
-
     this.initialChartOptions = {
       title: {
         // text: '录制速度',
@@ -227,8 +214,6 @@ export class TaskRecordingDetailComponent implements OnChanges {
       name: date.toLocaleString('zh-CN', { hour12: false }),
       value: [date.toISOString(), this.taskStatus.media_rate],
     });
-    this.trimChartData(this.chartData);
-    this.trimChartData(this.mediaRateChartData);
 
     this.updatedChartOptions = {
       series: [
@@ -245,16 +230,6 @@ export class TaskRecordingDetailComponent implements OnChanges {
   }
 
   private initLagChartOptions(): void {
-    const timestamp = Date.now();
-
-    for (let i = 60 - 1; i >= 0; i--) {
-      const date = new Date(timestamp - i * 1000);
-      this.lagChartData.push({
-        name: date.toLocaleString('zh-CN', { hour12: false }),
-        value: [date.toISOString(), 0],
-      });
-    }
-
     this.initialLagChartOptions = {
       tooltip: {
         trigger: 'axis',
@@ -329,7 +304,6 @@ export class TaskRecordingDetailComponent implements OnChanges {
       name: date.toLocaleString('zh-CN', { hour12: false }),
       value: [date.toISOString(), this.taskStatus.rec_lag],
     });
-    this.trimChartData(this.lagChartData);
 
     this.updatedLagChartOptions = {
       series: [
@@ -344,23 +318,13 @@ export class TaskRecordingDetailComponent implements OnChanges {
   }
 
   private lagRestartMarkLines(): any[] {
-    const cutoff = Date.now() - CHART_WINDOW_MS;
-    const restarts = (this.taskStatus.lag_restart_times || [])
-      .filter((time) => time * 1000 > cutoff)
-      .map((time) => ({
-        name: '重启',
-        xAxis: new Date(time * 1000).toISOString(),
-        lineStyle: { type: 'dashed' },
-        label: { formatter: '重启' },
-      }));
+    const restarts = (this.taskStatus.lag_restart_times || []).map((time) => ({
+      name: '重启',
+      xAxis: new Date(time * 1000).toISOString(),
+      lineStyle: { type: 'dashed' },
+      label: { formatter: '重启' },
+    }));
 
     return [...LAG_THRESHOLD_MARK_LINES, ...restarts];
-  }
-
-  private trimChartData(data: ChartDataItem[]): void {
-    const cutoff = Date.now() - CHART_WINDOW_MS;
-    while (data.length > 0 && Date.parse(data[0].value[0]) < cutoff) {
-      data.shift();
-    }
   }
 }

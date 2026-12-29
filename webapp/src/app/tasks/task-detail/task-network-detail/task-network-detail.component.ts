@@ -16,7 +16,7 @@ interface ChartDataItem {
   value: [string, number];
 }
 
-const CHART_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const CHART_SAMPLE_INTERVAL_MS = 10 * 1000;
 
 @Component({
   selector: 'app-task-network-detail',
@@ -33,6 +33,7 @@ export class TaskNetworkDetailComponent implements OnChanges {
   updatedChartOptions: EChartsOption = {};
 
   private chartData: ChartDataItem[] = [];
+  private lastSampleMs = 0;
 
   constructor(private changeDetector: ChangeDetectorRef) {
     this.initChartOptions();
@@ -50,35 +51,23 @@ export class TaskNetworkDetailComponent implements OnChanges {
   }
 
   private loadHistory(history: TaskStatusHistory[]): void {
-    const now = Date.now();
-    const items = history
-      .filter((h) => h.timestamp * 1000 > now - CHART_WINDOW_MS)
-      .map(
-        (h): ChartDataItem => ({
-          name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
-            hour12: false,
-          }),
-          value: [new Date(h.timestamp * 1000).toISOString(), h.dl_rate * 8],
-        })
-      );
+    const items = history.map(
+      (h): ChartDataItem => ({
+        name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
+          hour12: false,
+        }),
+        value: [new Date(h.timestamp * 1000).toISOString(), h.dl_rate * 8],
+      })
+    );
     if (items.length > 0) {
       this.chartData = items;
+      this.lastSampleMs = history[history.length - 1].timestamp * 1000;
       this.updatedChartOptions = { series: [{ data: this.chartData }] };
       this.changeDetector.markForCheck();
     }
   }
 
   private initChartOptions(): void {
-    const timestamp = Date.now();
-
-    for (let i = 60 - 1; i >= 0; i--) {
-      const date = new Date(timestamp - i * 1000);
-      this.chartData.push({
-        name: date.toLocaleString('zh-CN', { hour12: false }),
-        value: [date.toISOString(), 0],
-      });
-    }
-
     this.initialChartOptions = {
       title: {
         // text: '下载速度',
@@ -142,18 +131,16 @@ export class TaskNetworkDetailComponent implements OnChanges {
     };
   }
   private updateChartOptions(): void {
-    const date = new Date();
+    const now = Date.now();
+    if (now - this.lastSampleMs < CHART_SAMPLE_INTERVAL_MS) {
+      return;
+    }
+    this.lastSampleMs = now;
+    const date = new Date(now);
     this.chartData.push({
       name: date.toLocaleString('zh-CN', { hour12: false }),
       value: [date.toISOString(), this.taskStatus.dl_rate * 8],
     });
-    const cutoff = Date.now() - CHART_WINDOW_MS;
-    while (
-      this.chartData.length > 0 &&
-      Date.parse(this.chartData[0].value[0]) < cutoff
-    ) {
-      this.chartData.shift();
-    }
 
     this.updatedChartOptions = {
       series: [

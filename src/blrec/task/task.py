@@ -79,10 +79,10 @@ class RecordTask(LiveEventListener):
         self._auto_record_radio = auto_record_radio
         self._real_headers: Dict[str, str] = self._build_real_headers()
 
-        # 状态历史采样：每 10 秒记录一次，保留最近 1 小时（360 点），供前端曲线回放
+        # 状态历史采样：每 10 秒记录一次，保留本场录制全量（下一场开始录制时清空），供前端曲线回放
         self._history_interval = 10.0
-        self._history_maxlen = 360
-        self._history: deque = deque(maxlen=self._history_maxlen)
+        self._history: deque = deque()
+        self._history_recording = False
         self._history_thread: Optional[asyncio.Task] = None
         self._history_stop_event = asyncio.Event()
 
@@ -161,7 +161,7 @@ class RecordTask(LiveEventListener):
 
     @property
     def history(self) -> List[TaskStatusHistory]:
-        """最近 1 小时的状态历史采样点，按时间升序"""
+        """本场录制的状态历史采样点，按时间升序"""
         return list(self._history)
 
     async def _start_history_sampling(self) -> None:
@@ -194,16 +194,22 @@ class RecordTask(LiveEventListener):
 
     def _record_history_sample(self) -> None:
         recorder = self._recorder
-        if recorder.recording:
-            self._history.append(
-                TaskStatusHistory(
-                    timestamp=time.time(),
-                    rec_rate=recorder.rec_rate,
-                    rec_lag=recorder.rec_lag,
-                    dl_rate=recorder.dl_rate,
-                    media_rate=recorder.media_rate,
-                )
+        if not recorder.recording:
+            self._history_recording = False
+            return
+        if not self._history_recording:
+            # 录制由停到开视作新一场，清掉上一场历史；下播后保留本场数据
+            self._history.clear()
+            self._history_recording = True
+        self._history.append(
+            TaskStatusHistory(
+                timestamp=time.time(),
+                rec_rate=recorder.rec_rate,
+                rec_lag=recorder.rec_lag,
+                dl_rate=recorder.dl_rate,
+                media_rate=recorder.media_rate,
             )
+        )
 
     def _probe_video_info(
         self, path: str
