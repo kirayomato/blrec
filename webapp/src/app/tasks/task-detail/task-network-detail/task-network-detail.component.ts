@@ -4,19 +4,18 @@ import {
   Input,
   ChangeDetectorRef,
   OnChanges,
+  SimpleChanges,
 } from '@angular/core';
 
 import { EChartsOption } from 'echarts';
 
-import { RunningStatus, TaskStatus, TaskStatusHistory } from '../../shared/task.model';
+import { TaskStatus, TaskStatusHistory } from '../../shared/task.model';
 import { toBitRateString } from '../../../shared/utils';
 
 interface ChartDataItem {
   name: string;
   value: [string, number];
 }
-
-const CHART_SAMPLE_INTERVAL_MS = 10 * 1000;
 
 @Component({
   selector: 'app-task-network-detail',
@@ -33,25 +32,29 @@ export class TaskNetworkDetailComponent implements OnChanges {
   updatedChartOptions: EChartsOption = {};
 
   private chartData: ChartDataItem[] = [];
-  private lastSampleMs = 0;
+  private historyKey = '';
 
   constructor(private changeDetector: ChangeDetectorRef) {
     this.initChartOptions();
   }
 
-  ngOnChanges(): void {
-    if (this.history.length > 0) {
-      this.loadHistory(this.history);
-      // history 只消费一次，避免后续轮询重复回放
-      this.history = [];
+  ngOnChanges(changes: SimpleChanges): void {
+    if (!changes['history']) {
+      return;
     }
-    if (this.taskStatus.running_status === RunningStatus.RECORDING) {
-      this.updateChartOptions();
+    const history = this.history;
+    const key = history.length
+      ? `${history.length}:${history[history.length - 1].timestamp}`
+      : '';
+    if (key === this.historyKey) {
+      return;
     }
+    this.historyKey = key;
+    this.loadHistory(history);
   }
 
   private loadHistory(history: TaskStatusHistory[]): void {
-    const items = history.map(
+    this.chartData = history.map(
       (h): ChartDataItem => ({
         name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
           hour12: false,
@@ -59,12 +62,8 @@ export class TaskNetworkDetailComponent implements OnChanges {
         value: [new Date(h.timestamp * 1000).toISOString(), h.dl_rate * 8],
       })
     );
-    if (items.length > 0) {
-      this.chartData = items;
-      this.lastSampleMs = history[history.length - 1].timestamp * 1000;
-      this.updatedChartOptions = { series: [{ data: this.chartData }] };
-      this.changeDetector.markForCheck();
-    }
+    this.updatedChartOptions = { series: [{ data: this.chartData }] };
+    this.changeDetector.markForCheck();
   }
 
   private initChartOptions(): void {
@@ -129,27 +128,5 @@ export class TaskNetworkDetailComponent implements OnChanges {
         },
       ],
     };
-  }
-  private updateChartOptions(): void {
-    const now = Date.now();
-    if (now - this.lastSampleMs < CHART_SAMPLE_INTERVAL_MS) {
-      return;
-    }
-    this.lastSampleMs = now;
-    const date = new Date(now);
-    this.chartData.push({
-      name: date.toLocaleString('zh-CN', { hour12: false }),
-      value: [date.toISOString(), this.taskStatus.dl_rate * 8],
-    });
-
-    this.updatedChartOptions = {
-      series: [
-        {
-          data: this.chartData,
-        },
-      ],
-    };
-
-    this.changeDetector.markForCheck();
   }
 }

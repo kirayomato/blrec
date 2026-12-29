@@ -44,6 +44,7 @@ export class TaskDetailComponent implements OnInit, OnDestroy {
       this.syncHistory();
     } else {
       this.desyncData();
+      this.desyncHistory();
     }
   };
 
@@ -67,24 +68,34 @@ export class TaskDetailComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.desyncData();
-    this.historySubscription?.unsubscribe();
+    this.desyncHistory();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   private syncHistory(): void {
-    this.historySubscription?.unsubscribe();
-    this.historySubscription = this.taskService
-      .getTaskStatusHistory(this.roomId)
+    this.desyncHistory();
+    this.historySubscription = of(of(0), interval(10000))
       .pipe(
-        catchError((error: HttpErrorResponse) => {
-          this.notification.error('获取任务历史数据出错', error.message);
-          return of([]);
-        })
+        concatAll(),
+        exhaustMap(() =>
+          this.taskService.getTaskStatusHistory(this.roomId).pipe(
+            catchError((error: HttpErrorResponse) => {
+              this.notification.error('获取任务历史数据出错', error.message);
+              return of(null);
+            })
+          )
+        )
       )
       .subscribe((history) => {
-        this.taskStatusHistory = history;
-        this.changeDetector.markForCheck();
+        if (history) {
+          this.taskStatusHistory = history;
+          this.changeDetector.markForCheck();
+        }
       });
+  }
+
+  private desyncHistory(): void {
+    this.historySubscription?.unsubscribe();
   }
 
   private syncData(): void {

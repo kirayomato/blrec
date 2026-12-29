@@ -4,19 +4,18 @@ import {
   Input,
   ChangeDetectorRef,
   OnChanges,
+  SimpleChanges,
 } from '@angular/core';
 
 import { EChartsOption } from 'echarts';
 
-import { RunningStatus, TaskStatus, TaskStatusHistory } from '../../shared/task.model';
+import { TaskStatus, TaskStatusHistory } from '../../shared/task.model';
 import { toByteRateString, formatDuration } from '../../../shared/utils';
 
 interface ChartDataItem {
   name: string;
   value: [string, number];
 }
-
-const CHART_SAMPLE_INTERVAL_MS = 10 * 1000;
 
 const LAG_THRESHOLD_MARK_LINES: any[] = [
   { name: '预警', yAxis: 10 },
@@ -43,31 +42,30 @@ export class TaskRecordingDetailComponent implements OnChanges {
   private chartData: ChartDataItem[] = [];
   private mediaRateChartData: ChartDataItem[] = [];
   private lagChartData: ChartDataItem[] = [];
-  private lastSampleMs = 0;
+  private historyKey = '';
 
   constructor(private changeDetector: ChangeDetectorRef) {
     this.initChartOptions();
     this.initLagChartOptions();
   }
 
-  ngOnChanges(): void {
-    if (this.history.length > 0) {
-      this.loadHistory(this.history);
-      // history 只消费一次，避免后续轮询重复回放
-      this.history = [];
+  ngOnChanges(changes: SimpleChanges): void {
+    if (!changes['history']) {
+      return;
     }
-    if (this.taskStatus.running_status === RunningStatus.RECORDING) {
-      const now = Date.now();
-      if (now - this.lastSampleMs >= CHART_SAMPLE_INTERVAL_MS) {
-        this.lastSampleMs = now;
-        this.updateChartOptions();
-        this.updateLagChartOptions();
-      }
+    const history = this.history;
+    const key = history.length
+      ? `${history.length}:${history[history.length - 1].timestamp}`
+      : '';
+    if (key === this.historyKey) {
+      return;
     }
+    this.historyKey = key;
+    this.loadHistory(history);
   }
 
   private loadHistory(history: TaskStatusHistory[]): void {
-    const items = history.map(
+    this.chartData = history.map(
       (h): ChartDataItem => ({
         name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
           hour12: false,
@@ -75,7 +73,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
         value: [new Date(h.timestamp * 1000).toISOString(), h.rec_rate],
       })
     );
-    const mediaRateItems = history.map(
+    this.mediaRateChartData = history.map(
       (h): ChartDataItem => ({
         name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
           hour12: false,
@@ -83,19 +81,14 @@ export class TaskRecordingDetailComponent implements OnChanges {
         value: [new Date(h.timestamp * 1000).toISOString(), h.media_rate],
       })
     );
-    if (items.length > 0) {
-      this.chartData = items;
-      this.mediaRateChartData = mediaRateItems;
-      this.lastSampleMs = history[history.length - 1].timestamp * 1000;
-      this.updatedChartOptions = {
-        series: [
-          { data: this.chartData },
-          { data: this.mediaRateChartData },
-        ],
-      };
-    }
+    this.updatedChartOptions = {
+      series: [
+        { data: this.chartData },
+        { data: this.mediaRateChartData },
+      ],
+    };
 
-    const lagItems = history.map(
+    this.lagChartData = history.map(
       (h): ChartDataItem => ({
         name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
           hour12: false,
@@ -103,17 +96,14 @@ export class TaskRecordingDetailComponent implements OnChanges {
         value: [new Date(h.timestamp * 1000).toISOString(), h.rec_lag],
       })
     );
-    if (lagItems.length > 0) {
-      this.lagChartData = lagItems;
-      this.updatedLagChartOptions = {
-        series: [
-          {
-            data: this.lagChartData,
-            markLine: { data: this.lagRestartMarkLines() },
-          },
-        ],
-      };
-    }
+    this.updatedLagChartOptions = {
+      series: [
+        {
+          data: this.lagChartData,
+          markLine: { data: this.lagRestartMarkLines() },
+        },
+      ],
+    };
 
     this.changeDetector.markForCheck();
   }
@@ -204,31 +194,6 @@ export class TaskRecordingDetailComponent implements OnChanges {
     };
   }
 
-  private updateChartOptions(): void {
-    const date = new Date();
-    this.chartData.push({
-      name: date.toLocaleString('zh-CN', { hour12: false }),
-      value: [date.toISOString(), this.taskStatus.rec_rate],
-    });
-    this.mediaRateChartData.push({
-      name: date.toLocaleString('zh-CN', { hour12: false }),
-      value: [date.toISOString(), this.taskStatus.media_rate],
-    });
-
-    this.updatedChartOptions = {
-      series: [
-        {
-          data: this.chartData,
-        },
-        {
-          data: this.mediaRateChartData,
-        },
-      ],
-    };
-
-    this.changeDetector.markForCheck();
-  }
-
   private initLagChartOptions(): void {
     this.initialLagChartOptions = {
       tooltip: {
@@ -296,25 +261,6 @@ export class TaskRecordingDetailComponent implements OnChanges {
         },
       ],
     };
-  }
-
-  private updateLagChartOptions(): void {
-    const date = new Date();
-    this.lagChartData.push({
-      name: date.toLocaleString('zh-CN', { hour12: false }),
-      value: [date.toISOString(), this.taskStatus.rec_lag],
-    });
-
-    this.updatedLagChartOptions = {
-      series: [
-        {
-          data: this.lagChartData,
-          markLine: { data: this.lagRestartMarkLines() },
-        },
-      ],
-    };
-
-    this.changeDetector.markForCheck();
   }
 
   private lagRestartMarkLines(): any[] {
