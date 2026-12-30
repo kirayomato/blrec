@@ -305,9 +305,12 @@ class Live:
     ) -> List[Any]:
         play_infos = await self.get_play_infos(qn, api_platform)
 
+        old_warning = self._room_warning
         self._room_warning = None
         for info in play_infos:
             self._check_room_play_info(info)
+        if self._room_warning and self._room_warning != old_warning:
+            self._logger.warning(f'The live room has been {self._room_warning}!')
 
         return extract_streams(play_infos)
 
@@ -348,15 +351,14 @@ class Live:
         return urls
 
     def _check_room_play_info(self, data: ResponseData) -> None:
-        if data.get('is_hidden'):
-            self._logger.warning('The live room has been hidden!')
-            self._room_warning = 'hidden'
-        if data.get('is_locked'):
-            self._logger.warning('The live room has been locked!')
-            self._room_warning = 'locked'
+        if self._room_warning:
+            return
         if data.get('encrypted') and not data.get('pwd_verified'):
-            self._logger.warning('The live room has been encrypted!')
             self._room_warning = 'encrypted'
+        elif data.get('is_locked'):
+            self._room_warning = 'locked'
+        elif data.get('is_hidden'):
+            self._room_warning = 'hidden'
 
     async def _get_live_status_via_api(self) -> int:
         room_info_data = await self._get_room_info_via_api()
