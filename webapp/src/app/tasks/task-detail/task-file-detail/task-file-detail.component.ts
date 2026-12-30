@@ -155,7 +155,17 @@ export class TaskFileDetailComponent implements OnChanges {
 
   durationText(data: FileDetailRow): string {
     const duration = videoDuration(data);
-    return duration === null ? '—' : formatDuration(duration);
+    if (duration === null) {
+      return '—';
+    }
+    const recordDuration = recordedDuration(data);
+    if (recordDuration === null || recordDuration <= 0) {
+      return formatDuration(duration);
+    }
+    const percent = Math.round((duration / recordDuration) * 100);
+    return `${formatDuration(duration)} / ${formatDuration(
+      recordDuration
+    )} (${percent}%)`;
   }
 
   danmuCountText(data: FileDetailRow): string {
@@ -174,6 +184,15 @@ function toMilliseconds(time: number | null): number | null {
 
 function videoDuration(data: FileDetail): number | null {
   return 'duration' in data ? data.duration : null;
+}
+
+function recordedDuration(data: FileDetail): number | null {
+  if (!('end_time' in data)) {
+    return null;
+  }
+  return data.start_time !== null && data.end_time !== null
+    ? data.end_time - data.start_time
+    : null;
 }
 
 function danmuCount(data: FileDetail): number | null {

@@ -1,8 +1,9 @@
 import io
 import os
 import re
+import time
 from threading import Lock
-from typing import Callable, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 from loguru import logger
 from reactivex import Observable, Subject, abc
@@ -13,6 +14,8 @@ from ..models import FlvHeader
 from .typing import FLVStream, FLVStreamItem
 
 __all__ = ('Dumper',)
+
+_MAX_FILE_TIMES = 1000
 
 
 class Dumper:
@@ -29,6 +32,7 @@ class Dumper:
         self._timestamp_updates: Subject[int] = Subject()
         self._file_lock = Lock()
         self._prev_path = ''
+        self._file_times: Dict[str, Tuple[float, Optional[float]]] = {}
         self._reset()
 
     def _reset(self) -> None:
@@ -43,6 +47,10 @@ class Dumper:
     def path(self) -> str:
         with self._file_lock:
             return self._path
+
+    @property
+    def file_times(self) -> Dict[str, Tuple[float, Optional[float]]]:
+        return self._file_times
 
     @property
     def file_opened(self) -> Observable[Tuple[str, int]]:
@@ -74,6 +82,7 @@ class Dumper:
             self._path = _path
             self.timestamp = _timestamp
             self._file = open(_path, 'wb', buffering=self.buffer_size)  # type: ignore
+            self._file_times[os.path.splitext(_path)[0]] = (time.time(), None)
         logger.debug(f'Opened file: {_path}')
         self._file_opened.on_next((_path, _timestamp))
 
@@ -113,6 +122,15 @@ class Dumper:
                 self._path = ''
                 self._flv_writer = None
             self._prev_path = _path
+            now = time.time()
+            key = os.path.splitext(_path)[0]
+            start, _ = self._file_times.get(key, (now, None))
+            self._file_times[key] = (start, now)
+            if len(self._file_times) > _MAX_FILE_TIMES:
+                for old_key, (_, end) in self._file_times.items():
+                    if end is not None:
+                        del self._file_times[old_key]
+                        break
         logger.debug(f'Closed file: {_path}')
         self._file_closed.on_next(_path)
 

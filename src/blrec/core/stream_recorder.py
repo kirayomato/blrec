@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import Iterator, Optional, Tuple
+from typing import Dict, Iterator, Optional, Tuple
 
 from loguru import logger
 
@@ -231,6 +231,10 @@ class StreamRecorder(
 
     def get_files(self) -> Iterator[str]:
         yield from self._impl.get_files()
+
+    @property
+    def file_times(self) -> Dict[str, Tuple[float, Optional[float]]]:
+        return self._impl.file_times
 
     def clear_files(self) -> None:
         self._impl.clear_files()

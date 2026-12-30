@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from datetime import datetime, timedelta
-from typing import Iterator, Optional, Tuple
+from typing import Dict, Iterator, Optional, Tuple
 import os
 
 import humanize
@@ -398,6 +398,10 @@ class Recorder(
 
     def get_video_files(self) -> Iterator[str]:
         yield from self._stream_recorder.get_files()
+
+    @property
+    def file_times(self) -> Dict[str, Tuple[float, Optional[float]]]:
+        return self._stream_recorder.file_times
 
     def get_danmaku_files(self) -> Iterator[str]:
         yield from self._danmaku_dumper.get_files()

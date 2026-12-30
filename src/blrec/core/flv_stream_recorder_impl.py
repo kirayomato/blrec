@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 from loguru import logger
 from reactivex.scheduler import NewThreadScheduler
@@ -105,6 +105,10 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
     @property
     def recording_path(self) -> Optional[str]:
         return self._dumper.path
+
+    @property
+    def file_times(self) -> Dict[str, Tuple[float, Optional[float]]]:
+        return self._dumper.file_times
 
     @property
     def filesize_limit(self) -> int:

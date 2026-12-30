@@ -218,6 +218,13 @@ class RecordTask(LiveEventListener):
         if cached is not None:
             return cached
 
+        times = self._recorder.file_times.get(os.path.splitext(path)[0])
+        if times is not None and times[1] is not None:
+            start, end = times
+            info = (start, end, probe_video_duration(path))
+            self._video_info_cache[path] = info
+            return info
+
         duration = probe_video_duration(path)
         start = parse_recording_time(PurePath(path).stem)
         if start is None:

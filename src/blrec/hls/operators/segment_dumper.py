@@ -1,6 +1,8 @@
 import io
+import os
+import time
 from pathlib import PurePath
-from typing import Callable, Optional, Tuple, Union
+from typing import Callable, Dict, Optional, Tuple, Union
 
 import attr
 from loguru import logger
@@ -13,6 +15,8 @@ from .segment_fetcher import InitSectionData, SegmentData
 
 __all__ = ('SegmentDumper',)
 
+_MAX_FILE_TIMES = 1000
+
 
 class SegmentDumper:
     def __init__(
@@ -21,6 +25,7 @@ class SegmentDumper:
         self._path_provider = path_provider
         self._file_opened: Subject[Tuple[str, int]] = Subject()
         self._file_closed: Subject[str] = Subject()
+        self._file_times: Dict[str, Tuple[float, Optional[float]]] = {}
         self._reset()
 
     def _reset(self) -> None:
@@ -35,6 +40,10 @@ class SegmentDumper:
     @property
     def filesize(self) -> int:
         return self._filesize
+
+    @property
+    def file_times(self) -> Dict[str, Tuple[float, Optional[float]]]:
+        return self._file_times
 
     @property
     def file_opened(self) -> Observable[Tuple[str, int]]:
@@ -53,6 +62,7 @@ class SegmentDumper:
         path, self.timestamp = self._path_provider()
         self._path = str(PurePath(path).with_suffix('.m4s'))
         self._file = open(self._path, 'wb')  # type: ignore
+        self._file_times[os.path.splitext(self._path)[0]] = (time.time(), None)
         logger.debug(f'Opened file: {self._path}')
         self._file_opened.on_next((self._path, self.timestamp))
 
@@ -60,6 +70,15 @@ class SegmentDumper:
         if self._file is not None and not self._file.closed:
             self._file.close()
             self.ts0 = self.timestamp
+            now = time.time()
+            key = os.path.splitext(self._path)[0]
+            start, _ = self._file_times.get(key, (now, None))
+            self._file_times[key] = (start, now)
+            if len(self._file_times) > _MAX_FILE_TIMES:
+                for old_key, (_, end) in self._file_times.items():
+                    if end is not None:
+                        del self._file_times[old_key]
+                        break
             logger.debug(f'Closed file: {self._path}')
             self._file_closed.on_next(self._path)
 

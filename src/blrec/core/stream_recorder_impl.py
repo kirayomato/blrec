@@ -6,7 +6,7 @@ from collections import deque
 from concurrent.futures import Future
 from datetime import datetime
 from threading import Thread
-from typing import Any, Deque, Iterator, List, Optional, Tuple, Union
+from typing import Any, Deque, Dict, Iterator, List, Optional, Tuple, Union
 
 import requests
 import urllib3
@@ -285,6 +285,10 @@ class StreamRecorderImpl(
 
     def get_files(self) -> Iterator[str]:
         yield from iter(self._files)
+
+    @property
+    def file_times(self) -> Dict[str, Tuple[float, Optional[float]]]:
+        return {}
 
     def clear_files(self) -> None:
         self._files.clear()
