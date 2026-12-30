@@ -253,7 +253,7 @@ export class TaskManagerService {
     const messageId = this.message.loading(`[${roomId}] 正在关闭录制...`, {
       nzDuration: 0,
     }).messageId;
-    return this.taskService.disableTaskRecorder(roomId, force).pipe(
+    return this.taskService.disableTaskRecorder(roomId, force, true).pipe(
       tap(
         () => {
           this.message.remove(messageId);
@@ -271,7 +271,7 @@ export class TaskManagerService {
     const messageId = this.message.loading('正在关闭全部任务的录制...', {
       nzDuration: 0,
     }).messageId;
-    return this.taskService.disableAllRecorders(force).pipe(
+    return this.taskService.disableAllRecorders(force, true).pipe(
       tap(
         () => {
           this.message.remove(messageId);
