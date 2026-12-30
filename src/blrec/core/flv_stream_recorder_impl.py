@@ -84,7 +84,13 @@ class FLVStreamRecorderImpl(StreamRecorderImpl, SupportDebugMixin):
         self._dumper.file_opened.subscribe(self._on_video_file_opened)
         self._dumper.file_closed.subscribe(self._on_video_file_closed)
         self._recording_monitor.interrupted.subscribe(self._on_recording_interrupted)
+        self._recording_monitor.interrupted.subscribe(
+            lambda _: self._lag_monitor.on_recording_interrupted()
+        )
         self._recording_monitor.recovered.subscribe(self._on_recording_recovered)
+        self._recording_monitor.recovered.subscribe(
+            lambda _: self._lag_monitor.on_recording_recovered()
+        )
 
     @property
     def read_timeout(self) -> int:

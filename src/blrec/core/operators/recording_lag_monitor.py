@@ -90,8 +90,9 @@ class RecordingLagMonitor(AsyncCooperationMixin):
     补扣最后一次采样到恢复间未被媒体推进覆盖的墙钟；分片在途
     （fetching_provider）期间不判定停滞也不进候选抑制，慢分片下载时
     字节和媒体同样不推进，但那是链路在传数据而非源头枯竭；
-    FLV 不用定时器，只在 tag 到达时更新，相邻更新间隔达 gap_min_duration 的
-    空档按期间下载字节判定：几乎无字节增量视作源头断流，扣除空档中未被媒体
+    FLV 不用定时器，只在 tag 到达时更新：RecordingMonitor 的中断/恢复事件
+    直接暂停中断期间的 lag 计时；其余相邻更新间隔达 gap_min_duration 的空档
+    按期间下载字节兜底判定，几乎无字节增量视作源头断流，扣除空档中未被媒体
     推进覆盖的墙钟并在冷却期内抑制通知与重拉；仍在收字节则照常计 lag。
     """
 
@@ -176,6 +177,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
         self._last_media: Optional[float] = None
         self._last_gap_wall: Optional[float] = None
         self._last_update_bytes: Optional[int] = None
+        self._interrupted_wall: Optional[float] = None
+        self._pending_stalled_wall: float = 0.0
 
     @property
     def lag(self) -> float:
@@ -206,6 +209,8 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._last_media = None
             self._last_gap_wall = None
             self._last_update_bytes = None
+            self._interrupted_wall = None
+            self._pending_stalled_wall = 0.0
             self._last_ts = None
             self._last_log_wall = None
             self._last_notify_wall = None
@@ -216,6 +221,23 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             self._lag = 0.0
             self._media_rate = 0.0
             self._window_dl_rate = None
+
+    def on_recording_interrupted(self) -> None:
+        with self._lock:
+            if self._interrupted_wall is not None:
+                return
+            # 从最后一次 tag 起算，覆盖错误上报前的静默段
+            self._interrupted_wall = (
+                self._last_update_wall
+                if self._last_update_wall is not None
+                else time.monotonic()
+            )
+
+    def on_recording_recovered(self) -> None:
+        with self._lock:
+            if self._interrupted_wall is not None:
+                self._pending_stalled_wall += time.monotonic() - self._interrupted_wall
+                self._interrupted_wall = None
 
     def start(self) -> None:
         with self._lock:
@@ -470,9 +492,14 @@ class RecordingLagMonitor(AsyncCooperationMixin):
             suppressing = False
             gap_cooling = False
             if self._duration_provider is None:
-                # FLV：无定时器，按空档期间的下载字节判定是慢链路还是源头断流；
-                # tag 经 GOP 排序后成批输出，输出间隔测不到真实链路速度。
-                if wall_delta >= self._gap_min_duration:
+                # FLV：无定时器；明确中断期间的墙钟直接豁免，其余空档按期间
+                # 下载字节判定是慢链路还是源头断流。tag 经 GOP 排序后成批输出，
+                # 输出间隔测不到真实链路速度。
+                if self._pending_stalled_wall > 0:
+                    self._stalled_wall += self._pending_stalled_wall
+                    self._pending_stalled_wall = 0.0
+                    self._last_gap_wall = now
+                elif wall_delta >= self._gap_min_duration:
                     forgive_gap = True
                     if self._last_update_bytes is not None:
                         bytes_delta = bytes_total - self._last_update_bytes
