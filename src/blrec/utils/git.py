@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Final, NamedTuple, Optional
 
@@ -18,6 +19,7 @@ class GitInfo(NamedTuple):
     version: Optional[str] = None
     branch: Optional[str] = None
     title: Optional[str] = None
+    time: Optional[str] = None
 
 
 def get_git_info() -> GitInfo:
@@ -40,7 +42,18 @@ def get_git_info() -> GitInfo:
 
     title = _run_git(repo_dir, 'log', '-1', '--pretty=%s')
 
-    return GitInfo(version=version, branch=branch, title=title)
+    time = None
+    if time_string := _run_git(repo_dir, 'log', '-1', '--pretty=%cI'):
+        try:
+            time = (
+                datetime.fromisoformat(time_string)
+                .astimezone()
+                .strftime('%Y-%m-%d %H:%M:%S')
+            )
+        except ValueError:
+            pass
+
+    return GitInfo(version=version, branch=branch, title=title, time=time)
 
 
 def _run_git(repo_dir: Path, *args: str) -> Optional[str]:

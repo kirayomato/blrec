@@ -5,7 +5,12 @@
   </li>
   <li class="info-item" *ngIf="appInfo.git_version">
     <span class="label">Git 版本</span
-    ><span class="desc">{{ appInfo.git_version }}</span>
+    ><span class="desc"
+      >{{ appInfo.git_version
+      }}<ng-container *ngIf="appInfo.git_time">
+        ({{ appInfo.git_time }})</ng-container
+      ></span
+    >
   </li>
   <li class="info-item" *ngIf="appInfo.git_branch">
     <span class="label">Git 分支</span

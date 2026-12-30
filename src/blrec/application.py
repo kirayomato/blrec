@@ -47,6 +47,7 @@ class AppInfo:
     git_version: Optional[str]
     git_branch: Optional[str]
     git_title: Optional[str]
+    git_time: Optional[str]
     pid: int
     ppid: int
     create_time: float
@@ -85,6 +86,7 @@ class Application:
                 git_version=self._git_info.version,
                 git_branch=self._git_info.branch,
                 git_title=self._git_info.title,
+                git_time=self._git_info.time,
                 pid=p.pid,
                 ppid=p.ppid(),
                 create_time=p.create_time(),

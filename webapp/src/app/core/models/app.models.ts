@@ -4,6 +4,7 @@ export interface AppInfo {
   git_version: string | null;
   git_branch: string | null;
   git_title: string | null;
+  git_time: string | null;
   pid: number;
   ppid: number;
   create_time: number;
