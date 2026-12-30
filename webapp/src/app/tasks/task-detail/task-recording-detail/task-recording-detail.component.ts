@@ -17,6 +17,8 @@ interface ChartDataItem {
   value: [string, number];
 }
 
+const CHART_WINDOW_MS = 60 * 60 * 1000;
+
 const LAG_THRESHOLD_MARK_LINES: any[] = [
   { name: '预警', yAxis: 10 },
   { name: '严重', yAxis: 30 },
@@ -43,10 +45,15 @@ export class TaskRecordingDetailComponent implements OnChanges {
   private mediaRateChartData: ChartDataItem[] = [];
   private lagChartData: ChartDataItem[] = [];
   private historyKey = '';
+  private userZoomed = false;
 
   constructor(private changeDetector: ChangeDetectorRef) {
     this.initChartOptions();
     this.initLagChartOptions();
+  }
+
+  onDataZoom(): void {
+    this.userZoomed = true;
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -65,6 +72,17 @@ export class TaskRecordingDetailComponent implements OnChanges {
   }
 
   private loadHistory(history: TaskStatusHistory[]): void {
+    const end = history.length
+      ? history[history.length - 1].timestamp * 1000
+      : undefined;
+    const zoom =
+      !this.userZoomed && end !== undefined
+        ? [
+            { startValue: end - CHART_WINDOW_MS, endValue: end },
+            { startValue: end - CHART_WINDOW_MS, endValue: end },
+          ]
+        : undefined;
+
     this.chartData = history.map(
       (h): ChartDataItem => ({
         name: new Date(h.timestamp * 1000).toLocaleString('zh-CN', {
@@ -82,6 +100,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
       })
     );
     this.updatedChartOptions = {
+      ...(zoom ? { dataZoom: zoom } : {}),
       series: [
         { data: this.chartData },
         { data: this.mediaRateChartData },
@@ -97,6 +116,7 @@ export class TaskRecordingDetailComponent implements OnChanges {
       })
     );
     this.updatedLagChartOptions = {
+      ...(zoom ? { dataZoom: zoom } : {}),
       series: [
         {
           data: this.lagChartData,
@@ -146,12 +166,14 @@ export class TaskRecordingDetailComponent implements OnChanges {
       xAxis: {
         type: 'time',
         name: '时间',
-        min: 'dataMin',
-        max: 'dataMax',
         splitLine: {
           show: true,
         },
       },
+      dataZoom: [
+        { type: 'inside', xAxisIndex: 0 },
+        { type: 'slider', xAxisIndex: 0 },
+      ],
       yAxis: {
         type: 'value',
         name: '录制速度',
@@ -218,12 +240,14 @@ export class TaskRecordingDetailComponent implements OnChanges {
       xAxis: {
         type: 'time',
         name: '时间',
-        min: 'dataMin',
-        max: 'dataMax',
         splitLine: {
           show: true,
         },
       },
+      dataZoom: [
+        { type: 'inside', xAxisIndex: 0 },
+        { type: 'slider', xAxisIndex: 0 },
+      ],
       yAxis: {
         type: 'value',
         name: '落后直播',

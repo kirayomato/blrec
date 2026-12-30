@@ -17,6 +17,8 @@ interface ChartDataItem {
   value: [string, number];
 }
 
+const CHART_WINDOW_MS = 60 * 60 * 1000;
+
 @Component({
   selector: 'app-task-network-detail',
   templateUrl: './task-network-detail.component.html',
@@ -33,9 +35,14 @@ export class TaskNetworkDetailComponent implements OnChanges {
 
   private chartData: ChartDataItem[] = [];
   private historyKey = '';
+  private userZoomed = false;
 
   constructor(private changeDetector: ChangeDetectorRef) {
     this.initChartOptions();
+  }
+
+  onDataZoom(): void {
+    this.userZoomed = true;
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -62,7 +69,20 @@ export class TaskNetworkDetailComponent implements OnChanges {
         value: [new Date(h.timestamp * 1000).toISOString(), h.dl_rate * 8],
       })
     );
-    this.updatedChartOptions = { series: [{ data: this.chartData }] };
+    const end = history.length
+      ? history[history.length - 1].timestamp * 1000
+      : undefined;
+    const zoom =
+      !this.userZoomed && end !== undefined
+        ? [
+            { startValue: end - CHART_WINDOW_MS, endValue: end },
+            { startValue: end - CHART_WINDOW_MS, endValue: end },
+          ]
+        : undefined;
+    this.updatedChartOptions = {
+      ...(zoom ? { dataZoom: zoom } : {}),
+      series: [{ data: this.chartData }],
+    };
     this.changeDetector.markForCheck();
   }
 
@@ -93,12 +113,14 @@ export class TaskNetworkDetailComponent implements OnChanges {
       xAxis: {
         type: 'time',
         name: '时间',
-        min: 'dataMin',
-        max: 'dataMax',
         splitLine: {
           show: true,
         },
       },
+      dataZoom: [
+        { type: 'inside', xAxisIndex: 0 },
+        { type: 'slider', xAxisIndex: 0 },
+      ],
       yAxis: {
         type: 'value',
         name: '下载速度',

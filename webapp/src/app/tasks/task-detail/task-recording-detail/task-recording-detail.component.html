@@ -61,6 +61,7 @@
     [loading]="loading"
     [options]="initialChartOptions"
     [merge]="updatedChartOptions"
+    (chartDataZoom)="onDataZoom()"
   ></div>
   <div
     class="rec-lag-chart"
@@ -68,5 +69,6 @@
     [loading]="loading"
     [options]="initialLagChartOptions"
     [merge]="updatedLagChartOptions"
+    (chartDataZoom)="onDataZoom()"
   ></div>
 </nz-card>
