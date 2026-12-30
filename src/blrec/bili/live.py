@@ -4,7 +4,7 @@ import os
 import random
 import re
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 import aiohttp
 import requests
@@ -13,9 +13,6 @@ from tenacity import retry, retry_if_exception_type, stop_after_delay, wait_expo
 
 from .api import BASE_HEADERS, AppApi, WebApi
 from .exceptions import (
-    LiveRoomEncrypted,
-    LiveRoomHidden,
-    LiveRoomLocked,
     NoAlternativeStreamAvailable,
     NoStreamAvailable,
     NoStreamCodecAvailable,
@@ -86,6 +83,7 @@ class Live:
         self._room_info: RoomInfo
         self._user_info: UserInfo
         self._no_flv_stream: bool
+        self._room_warning: Optional[str] = None
 
     @property
     def base_api_urls(self) -> List[str]:
@@ -174,6 +172,10 @@ class Live:
     def user_info(self) -> UserInfo:
         return self._user_info
 
+    @property
+    def room_warning(self) -> Optional[str]:
+        return self._room_warning
+
     async def init(self) -> None:
         self._room_info = await self.get_room_info()
         self._user_info = await self.get_user_info(self._room_info.uid)
@@ -239,6 +241,8 @@ class Live:
     async def update_room_info(self, raise_exception: bool = False) -> bool:
         try:
             self._room_info = await self.get_room_info()
+            if not self.is_living():
+                self._room_warning = None
         except Exception as e:
             self._logger.error(f'Failed to update room info: {repr(e)}')
             if raise_exception:
@@ -301,6 +305,7 @@ class Live:
     ) -> List[Any]:
         play_infos = await self.get_play_infos(qn, api_platform)
 
+        self._room_warning = None
         for info in play_infos:
             self._check_room_play_info(info)
 
@@ -344,11 +349,14 @@ class Live:
 
     def _check_room_play_info(self, data: ResponseData) -> None:
         if data.get('is_hidden'):
-            raise LiveRoomHidden()
+            self._logger.warning('The live room has been hidden!')
+            self._room_warning = 'hidden'
         if data.get('is_locked'):
-            raise LiveRoomLocked()
+            self._logger.warning('The live room has been locked!')
+            self._room_warning = 'locked'
         if data.get('encrypted') and not data.get('pwd_verified'):
-            raise LiveRoomEncrypted()
+            self._logger.warning('The live room has been encrypted!')
+            self._room_warning = 'encrypted'
 
     async def _get_live_status_via_api(self) -> int:
         room_info_data = await self._get_room_info_via_api()

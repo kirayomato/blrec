@@ -44,6 +44,7 @@ class TaskStatus:
     postprocessing_path: Optional[str] = None
     postprocessing_progress: Optional[Progress] = None
     lag_restart_times: Tuple[float, ...] = ()
+    room_warning: Optional[str] = None
 
 
 @attr.s(auto_attribs=True, slots=True, frozen=True)

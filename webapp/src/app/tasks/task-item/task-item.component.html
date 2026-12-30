@@ -85,6 +85,10 @@
           <span>轮播中</span>
         </nz-tag>
       </ng-container>
+      <nz-tag *ngIf="roomWarningText" nzColor="warning">
+        <i nz-icon nzType="warning"></i>
+        <span>{{ roomWarningText }}</span>
+      </nz-tag>
     </span>
   </p>
 </ng-template>

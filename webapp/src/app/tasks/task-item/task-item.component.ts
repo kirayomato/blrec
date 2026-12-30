@@ -75,6 +75,19 @@ export class TaskItemComponent implements OnChanges, OnDestroy {
     return !this.data.task_status.monitor_enabled;
   }
 
+  get roomWarningText(): string | null {
+    switch (this.data.task_status.room_warning) {
+      case 'hidden':
+        return '直播间已隐藏';
+      case 'locked':
+        return '直播间已锁定';
+      case 'encrypted':
+        return '直播间已加密';
+      default:
+        return null;
+    }
+  }
+
   get showInfoPanel() {
     return Boolean(this.appTaskSettings.getSettings(this.roomId).showInfoPanel);
   }
